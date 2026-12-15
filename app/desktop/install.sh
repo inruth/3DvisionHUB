@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Adds GSP Studio to the app menu and ~/Desktop (click to open; pin it to the dock from there).
-#   In the repo (app/desktop/install.sh): builds the release binaries first.
-#   In a release tarball (./install.sh): uses the bundled binaries; needs the pipeline checkout
-#   to run against, given with --root or GSP_ROOT.
-# Usage: install.sh [--no-build] [--root DIR] [--uninstall]
+#   In a release (binaries in <release>/bin): uses them as they are.
+#   In a git checkout: builds the release binaries first (cargo build --release).
+# Usage: app/desktop/install.sh [--no-build] [--uninstall]
 set -euo pipefail
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
@@ -11,14 +10,12 @@ icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 desktop="$apps/gsp-studio.desktop"
 dd="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
 
-build=1; uninstall=0; root="${GSP_ROOT:-}"
+build=1; uninstall=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-build) build=0 ;;
     --uninstall) uninstall=1 ;;
-    --root) root="${2:?--root needs a directory}"; shift ;;
-    --root=*) root="${1#--root=}" ;;
-    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -30,21 +27,13 @@ if [ "$uninstall" = 1 ]; then
   echo "removed GSP Studio launcher"; exit 0
 fi
 
-if [ -x "$here/bin/gsp-studio" ]; then          # release tarball
-  if [ -z "$root" ]; then
-    echo "release install needs the 3dgs-pipeline checkout: ./install.sh --root /path/to/3dgs-pipeline" >&2; exit 2
-  fi
-  root="$(cd "$root" && pwd)"
-  if [ ! -d "$root/modules" ] || [ ! -d "$root/pipelines" ]; then
-    echo "$root is not a 3dgs-pipeline checkout (no modules/ and pipelines/)" >&2; exit 2
-  fi
-  exec_line="env \"GSP_ROOT=$root\" \"$here/gsp-studio-launch\""
-  [ -f "$here/VERSION" ] && echo "release $(head -1 "$here/VERSION"); pipeline checkout: $root"
-else                                             # repo
-  root="$(cd "$here/../.." && pwd)"
-  [ "$build" = 0 ] || (cd "$here/.." && cargo build --release)
-  exec_line="\"$here/gsp-studio-launch\""
+root="$(cd "$here/../.." && pwd)"
+if [ -x "$root/bin/gsp-studio" ]; then           # release: prebuilt binaries
+  [ -f "$root/VERSION" ] && echo "release $(head -1 "$root/VERSION") in $root"
+elif [ "$build" = 1 ]; then                      # git checkout
+  (cd "$here/.." && cargo build --release)
 fi
+exec_line="\"$here/gsp-studio-launch\""
 
 mkdir -p "$apps" "$icons"
 install -m 644 "$here/gsp-studio.svg" "$icons/gsp-studio.svg"

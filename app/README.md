@@ -8,7 +8,19 @@ Linux desktop app for the module tree, in Rust. Three crates:
 | `cli/` (`gsp-cli`) | Headless runner with the same commands, flags, files and exit codes as `bin/gsp` (`list`, `show`, `run`, `pipeline`, `status`). |
 | `gui/` (`gsp-studio`) | egui desktop app: **New run**, **Runs**, **Modules**. |
 
-## Build and start
+## Get it
+
+**Prebuilt (no Rust needed):** download `gsp-studio-<version>-linux-x86_64.tar.gz` from the
+repository's GitHub Releases. It is the whole repo at that version plus `bin/gsp-studio` and
+`bin/gsp-cli`, built on Ubuntu 22.04 (runs on glibc 2.35 or newer):
+
+```bash
+tar xzf gsp-studio-0.2.0-linux-x86_64.tar.gz && cd gsp-studio-0.2.0-linux-x86_64
+./setup.sh             # Python environments
+bin/gsp-studio         # finds the modules next to it; no GSP_ROOT needed
+```
+
+**From source:**
 
 ```bash
 cd app && cargo build --release
@@ -17,34 +29,31 @@ cd app && cargo build --release
 
 `gsp-studio` looks for `gsp-cli` next to itself, so build the whole workspace.
 
-**Click-to-open launcher:** `desktop/install.sh` builds the release binaries and adds *GSP Studio*
-(with icon) to the app menu and `~/Desktop`; pin it to the dock from the app grid.
-`desktop/gsp-studio-launch` starts it with your terminal environment (`~/.bashrc`: PATH, conda,
-CUDA) and `GSP_ROOT` set. `desktop/install.sh --no-build` skips the build, `--uninstall` removes it.
-The `.desktop` file is generated (it holds this machine's absolute paths), so it is not in the repo.
+**Click-to-open launcher:** `desktop/install.sh` adds *GSP Studio* (with icon) to the app menu and
+`~/Desktop`; pin it to the dock from the app grid. In a release it uses the bundled binaries, in a
+git checkout it builds them first (`--no-build` skips that). `desktop/gsp-studio-launch` starts the
+app with your terminal environment (`~/.bashrc`: PATH, conda, CUDA) and `GSP_ROOT` set.
+`--uninstall` removes it. The `.desktop` file is generated (it holds this machine's absolute
+paths), so it is not in the repo.
 
 ## Releases
 
-```bash
-app/release.sh --tag      # clean tree only: build, test, package, tag v<version> (local)
-git push origin v0.1.0    # then attach the tarball to a GitHub release for that tag
-```
-
-The version is `[workspace.package] version` in `Cargo.toml`; bump it before the next release.
-Output: `app/dist/gsp-studio-<version>-linux-<arch>.tar.gz` and a `.sha256`, holding
-`bin/gsp-studio`, `bin/gsp-cli` (stripped), the launcher, icon, `install.sh`, `README.txt` and
-`VERSION` (commit, build date, glibc, rustc). Options: `--no-test`, `--allow-dirty` (trial
-build, marked `-dirty`, never tagged).
-
-The binaries still run against a 3dgs-pipeline checkout (modules, pipelines, `data/`), ideally
-at the same tag. On the target machine:
+Bump `[workspace.package] version` in `Cargo.toml`, commit, then push a tag with that version:
 
 ```bash
-tar xzf gsp-studio-0.1.0-linux-x86_64.tar.gz && cd gsp-studio-0.1.0-linux-x86_64
-./install.sh --root /path/to/3dgs-pipeline    # app menu + Desktop icon; GSP_ROOT baked into Exec
+git tag -a v0.2.0 -m "GSP Studio 0.2.0" && git push origin v0.2.0
 ```
 
-Linux only, built against this machine's glibc (listed in `VERSION`); older distros need a build there.
+`.github/workflows/release.yml` checks the tag matches `Cargo.toml`, runs `app/release.sh` in an
+Ubuntu 22.04 container (build, tests, package) and publishes a GitHub Release with
+`gsp-studio-<version>-linux-x86_64.tar.gz` and its `.sha256`. The bundle is `git archive` of the
+tag (git-ignored files such as `local/` and `config/local.toml` are never in it) plus the stripped
+binaries in `bin/`, `VERSION` (commit, build date, glibc, rustc) and `RELEASE.txt`.
+
+`app/release.sh` also runs locally: `--tag` creates the tag, `--no-test` skips the tests,
+`--allow-dirty` makes a trial build (marked `-dirty`, never tagged). A local build needs this
+machine's glibc or newer, so publish the CI one. `.github/workflows/ci.yml` builds and tests every
+push and pull request the same way, and checks that `bin/gsp` and `gsp-cli` plan identical runs.
 
 ## How it works
 

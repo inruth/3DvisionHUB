@@ -114,8 +114,9 @@ record, stopping".
 ## App
 
 `app/` is the Rust desktop app (**GSP Studio**) and a Rust runner (`gsp-cli`, same commands and
-files as `bin/gsp`). `cd app && cargo build --release && ./target/release/gsp-studio`.
-See `app/README.md`.
+files as `bin/gsp`). The GitHub Releases have it prebuilt: download the tarball, unpack, run
+`./setup.sh`, then `bin/gsp-studio`. From source: `cd app && cargo build --release &&
+./target/release/gsp-studio`. See `app/README.md`.
 
 ## Setup
 

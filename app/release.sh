@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Builds GSP Studio and packages it as a versioned Linux tarball:
+# Builds GSP Studio and packages a complete release: the repo at HEAD plus the binaries.
 #   app/dist/gsp-studio-<version>-linux-<arch>.tar.gz  (+ .sha256)
-# containing bin/gsp-studio, bin/gsp-cli, the launcher, icon, install.sh and VERSION.
+# Unpacked, it is a normal checkout (modules, pipelines, setup.sh, docs) with bin/gsp-studio and
+# bin/gsp-cli next to bin/gsp, so the app finds everything without GSP_ROOT or a separate clone.
 # The version comes from [workspace.package] in app/Cargo.toml; the tag is v<version>.
+# GitHub Actions (.github/workflows/release.yml) runs this on Ubuntu 22.04 for every v* tag.
 #
 # Usage: app/release.sh [--tag] [--no-test] [--allow-dirty]
 #   --tag          create the annotated git tag v<version> on HEAD (local only; push it yourself)
@@ -18,7 +20,7 @@ for a in "$@"; do
     --tag) tag=1 ;;
     --no-test) test=0 ;;
     --allow-dirty) dirty_ok=1 ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) echo "unknown option: $a" >&2; exit 2 ;;
   esac
 done
@@ -47,34 +49,30 @@ cargo build --release --locked
 
 dist="$app/dist"; stage="$dist/$name"
 rm -rf "$stage" "$dist/$name.tar.gz" "$dist/$name.tar.gz.sha256"
-mkdir -p "$stage/bin"
+mkdir -p "$stage"
+# the repo as committed (git-ignored files such as local/, config/local.toml, data/ stay out)
+git -C "$root" archive HEAD | tar -x -C "$stage"
 install -m 755 target/release/gsp-studio target/release/gsp-cli "$stage/bin/"
-strip "$stage/bin/"* 2>/dev/null || true
-install -m 755 desktop/gsp-studio-launch desktop/install.sh "$stage/"
-install -m 644 desktop/gsp-studio.svg "$stage/"
+strip "$stage/bin/gsp-studio" "$stage/bin/gsp-cli" 2>/dev/null || true
 {
   echo "$version"
   echo "commit $commit$dirty"
   echo "built $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(uname -sr) $arch, $(ldd --version 2>/dev/null | head -1 | sed 's/.* //;s/^/glibc /')"
   echo "rustc $(rustc --version | cut -d' ' -f2)"
 } > "$stage/VERSION"
-cat > "$stage/README.txt" <<EOF
+cat > "$stage/RELEASE.txt" <<EOF
 GSP Studio $version ($name)
 
-Desktop app (gsp-studio) and headless runner (gsp-cli) for the 3dgs-pipeline module tree.
-They run against a 3dgs-pipeline checkout; use one at tag $vtag (commit in VERSION) so the
-module contract matches these binaries.
+The 3dgs-pipeline repo at $vtag with prebuilt binaries: bin/gsp-studio (desktop app) and
+bin/gsp-cli (runner, same commands as bin/gsp). No Rust needed.
 
-Install (app menu + Desktop icon):
-  ./install.sh --root /path/to/3dgs-pipeline
-Uninstall:
-  ./install.sh --uninstall
-Without installing:
-  GSP_ROOT=/path/to/3dgs-pipeline ./gsp-studio-launch
-  GSP_ROOT=/path/to/3dgs-pipeline bin/gsp-cli list
+  ./setup.sh                      Python environments (needs an NVIDIA GPU, CUDA 13, uv)
+  bin/gsp doctor                  what is still missing
+  bin/gsp-studio                  start the app
+  app/desktop/install.sh          add it to the app menu and the Desktop
 
-Linux $arch only; needs the glibc listed in VERSION or newer, and an X11 or Wayland desktop.
-Keep this folder where it is after installing: the launcher points into it.
+Linux $arch; needs glibc $(ldd --version 2>/dev/null | head -1 | sed 's/.* //') or newer and an X11 or Wayland desktop.
+See README.md.
 EOF
 
 tar -C "$dist" --owner=0 --group=0 --numeric-owner -czf "$dist/$name.tar.gz" "$name"
