@@ -91,7 +91,10 @@ pub fn ui(ui: &mut egui::Ui, sh: &mut Shared) {
 
             ui.label(RichText::new("GPU").strong());
             match (&r.profile, &r.profile_error) {
-                (Some(p), _) => ui.label(RichText::new(format!("✔ {}  ->  {p}", r.gpu.as_deref().unwrap_or("?"))).color(GREEN)),
+                (Some(p), _) => {
+                    let mib = r.vram_mib.map(|v| format!(" ({:.0} GB, compute {})", v as f64 / 1024.0, r.arch.as_deref().unwrap_or("?"))).unwrap_or_default();
+                    ui.label(RichText::new(format!("✔ {}{mib}  ->  {p} ({})", r.gpu.as_deref().unwrap_or("?"), r.profile_how.as_deref().unwrap_or(""))).color(GREEN))
+                }
                 (_, Some(e)) => ui.label(RichText::new(format!("✖ {e}. Pick a GPU profile by hand in New run, or add one in modules/profiles/.")).color(ORANGE)),
                 _ => ui.label(""),
             };

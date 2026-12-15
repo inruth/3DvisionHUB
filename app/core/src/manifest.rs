@@ -70,6 +70,8 @@ pub struct Module {
     pub overrides: IndexMap<String, Table>,
     /// profile modules: substring of the nvidia-smi GPU name
     pub gpu_match: Option<String>,
+    /// profile modules: the GPU memory (MiB) the profile is sized for
+    pub gpu_vram: Option<u64>,
     /// platform modules: runtime name -> table (python, activate, source)
     pub runtimes: Table,
     pub raw: Table,
@@ -178,6 +180,7 @@ impl Module {
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default(),
             gpu_match: tbl(&t, "gpu").and_then(|g| s(g, "match")),
+            gpu_vram: tbl(&t, "gpu").and_then(|g| g.get("vram_mib")).and_then(Value::as_integer).map(|v| v as u64),
             runtimes: tbl(&t, "runtimes").cloned().unwrap_or_default(),
             id,
             dir,

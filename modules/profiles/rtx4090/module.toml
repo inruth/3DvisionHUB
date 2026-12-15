@@ -1,17 +1,13 @@
 [module]
 id          = "profiles.rtx4090"
-name        = "RTX 4090 (24 GB)"
+name        = "24 GB (RTX 4090)"
 category    = "profiles"
 select      = "one"
-description = "24 GB desktop GPU. Images on the GPU, higher training resolution, standard densify schedule."
+description = "24 GB or larger GPU (RTX 4090 / 3090 class). Images on the GPU, higher training resolution, standard densify schedule."
 
 [gpu]
-match    = "4090"        # substring of the nvidia-smi name, used by --profile auto
-vram_mib = 24564
-arch     = "8.9"
-
-[env]
-TORCH_CUDA_ARCH_LIST = "8.9"
+match    = "4090"        # substring of the nvidia-smi name: --profile auto picks this profile first
+vram_mib = 24564         # else auto picks the largest profile whose vram_mib fits the GPU
 
 # Per-module param overrides. Only modules whose behaviour depends on the GPU appear here;
 # everything else (COLMAP, cleanup, eval) is the same on every profile.

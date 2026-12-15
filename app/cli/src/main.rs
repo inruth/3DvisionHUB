@@ -159,8 +159,8 @@ fn exit_for(state: &str) -> i32 {
 fn cmd_run(root: &Path, a: Args) {
     let mods = Modules::load(root).or_die();
     let mut ctx = Context::new(&mods, &a.one("platform").unwrap_or("cuda13".into()), &a.one("profile").unwrap_or("auto".into())).or_die();
-    if let Some(g) = &ctx.auto_gpu {
-        println!("gsp: GPU \"{g}\" -> {}", ctx.profile.id);
+    if let Some(n) = &ctx.auto_note {
+        println!("gsp: {n}");
     }
     ctx.set_preset(root, a.one("preset").as_deref()).or_die();
     let spec = a.pos.first().unwrap_or_else(|| die("run <module[:entry]>"));
@@ -198,8 +198,8 @@ fn cmd_pipeline(root: &Path, a: Args, argv: &[String]) {
         from: a.one("from"),
     };
     let p = plan::plan(&mods, &req).or_die();
-    if let Some(g) = &p.ctx.auto_gpu {
-        println!("gsp: GPU \"{g}\" -> {}", p.ctx.profile.id);
+    if let Some(n) = &p.ctx.auto_note {
+        println!("gsp: {n}");
     }
     if a.flag("dry-run") {
         for n in &p.nodes {

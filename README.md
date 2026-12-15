@@ -25,8 +25,8 @@ trainer, …), and run them without knowing what is inside. Swap trainers (Inria
 ├── local/                     YOUR rigs, pipelines, presets, notes (git-ignored, see below)
 ├── modules/
 │   ├── platform/cuda13/       CUDA 13 toolkit + the venvs built for it          (pick one)
-│   ├── profiles/rtx4060/      8 GB: images in RAM, 960 px, densify to 12k       (pick one)
-│   ├── profiles/rtx4090/      24 GB: images on GPU, 1920 px, densify to 15k
+│   ├── profiles/              GPU profiles by memory, picked automatically      (pick one)
+│   │                          8 GB (rtx4060), 12 GB (vram12), 16 GB (vram16), 24 GB+ (rtx4090)
 │   ├── ingest/video/          any video -> frames (sharpest-of-N pick)          (pick one)
 │   ├── ingest/ros2bag/        any rosbag2 -> sensor inventory, frames, imu.csv
 │   ├── sfm/colmap/            frames -> COLMAP dataset (masks undistorted too)
@@ -70,7 +70,7 @@ private repository, so your rig never ends up here.
 | Category | Select | What choosing does |
 |---|---|---|
 | `platform` | one | exports `CUDA_HOME`/`PATH`/`LD_LIBRARY_PATH`, and provides the cu130 venvs (`gs`, `grut`) |
-| `profiles` | one | exports `TORCH_CUDA_ARCH_LIST` and overrides GPU-sensitive params of other modules. Only the selected profile file is read (`auto` only peeks at each profile's `[gpu].match`) |
+| `profiles` | one | overrides GPU-sensitive params of other modules (resolution, image device, densify). `auto` picks by GPU name, else by memory; only the selected profile file is read |
 | `trainers` | one | fills every `slot = "trainers"` node (train **and** render) |
 | `fusion` | one | fills `slot = "fusion"` nodes |
 | `ingest`, `sfm` | one | fixed per pipeline today |
@@ -102,7 +102,7 @@ bin/gsp pipeline pipelines/ros2bag_to_splat.toml --input bag=data/in/my_bag \
 bin/gsp pipeline local/pipelines/myrig.toml --input bag=data/in/my_rig_bag --enable depth
 ```
 
-Common flags: `--profile rtx4060|rtx4090|auto`, `--select <category>=<module>`,
+Common flags: `--profile auto|rtx4060|vram12|vram16|rtx4090`, `--select <category>=<module>`,
 `--set <node>.<param>=<value>`, `--preset <name>`, `--enable <optional node>`,
 `--name <run>`, `--from <node>` (resume), `--dry-run` (print wiring and params only).
 

@@ -22,7 +22,9 @@ running entry's whole process group (SIGTERM, then SIGKILL after its stop_grace)
 Exit codes: 0 ok, 1 entry failed, 2 configuration error, 130 cancelled.
 
 --platform / --profile default to the pipeline's [select] table, then to: cuda13 / auto
-(auto = the profile whose [gpu] match string is in nvidia-smi's GPU name).
+(auto = the profile whose [gpu] match string is in nvidia-smi's GPU name, else the largest
+profile whose [gpu] vram_mib fits the GPU's memory; see docs/MODULES.md "Profile modules").
+GSP_GPU="<name>, <MiB>, <compute cap>" stands in for nvidia-smi (to try other GPUs).
 """
 import argparse, datetime, hashlib, json, os, re, shlex, shutil, signal, socket, subprocess, sys, threading, time, tomllib
 from pathlib import Path
@@ -180,24 +182,67 @@ def module(mods, ident, category=None):
     die(f'unknown module {ident!r}' + (f' in {category}/' if category else ''))
 
 
+_GPU = []
+
+
+def gpu_query():
+    """'<name>, <memory MiB>, <compute cap>' of the first GPU (GSP_GPU overrides), '' if none."""
+    if 'GSP_GPU' in os.environ:
+        return os.environ['GSP_GPU']
+    if not _GPU:
+        try:
+            _GPU.append(subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total,compute_cap',
+                                        '--format=csv,noheader,nounits'],
+                                       capture_output=True, text=True, check=True).stdout.splitlines()[0].strip())
+        except Exception:
+            _GPU.append('')
+    return _GPU[0]
+
+
+def gpu_info(line):
+    """(name, vram MiB or None, compute capability or None) from a gpu_query() line; a bare name is fine."""
+    parts = line.split(', ')
+    if len(parts) >= 3 and parts[-2].strip().isdigit() and re.fullmatch(r'\d+\.\d+', parts[-1].strip()):
+        return ', '.join(parts[:-2]), int(parts[-2]), parts[-1].strip()
+    return line, None, None
+
+
 def gpu_name():
-    try:
-        return subprocess.run(['nvidia-smi', '--query-gpu=name', '--format=csv,noheader'],
-                              capture_output=True, text=True, check=True).stdout.splitlines()[0]
-    except Exception:
-        return ''
+    return gpu_info(gpu_query())[0]
+
+
+def choose_profile(mods, want, line):
+    """(profile module, how it was chosen) or (None, error). auto: a profile whose [gpu].match is in
+    the GPU name (and whose vram_mib is within 15 % of the GPU's); else the largest [gpu].vram_mib that fits the GPU (2 % slack); a GPU smaller
+    than every profile gets the smallest one (fit scripts then lower settings to its memory)."""
+    if want != 'auto':
+        return module(mods, want, 'profiles'), 'chosen'
+    name, vram, _ = gpu_info(line)
+    profs = [(mid, m) for mid, m in mods.items() if mid.startswith('profiles.')]
+    for mid, m in profs:
+        match, pv = m.get('gpu', {}).get('match'), m.get('gpu', {}).get('vram_mib')
+        # a name match counts only at the profile's memory size (an RTX 4060 Ti 16 GB is not the 8 GB 4060)
+        if match and match in name and (vram is None or not pv or abs(vram - pv) <= 0.15 * pv):
+            return m, 'by name'
+    sized = sorted((m['gpu']['vram_mib'], mid) for mid, m in profs if m.get('gpu', {}).get('vram_mib'))
+    if not name:
+        return None, 'no NVIDIA GPU found (nvidia-smi)'
+    if vram is None or not sized:
+        return None, f'no GPU profile matches "{name}"'
+    fit = [mid for v, mid in sized if v <= vram * 1.02]
+    if fit:
+        return mods[fit[-1]], 'by VRAM'
+    return mods[sized[0][1]], 'smallest profile'
 
 
 def pick_profile(mods, want):
-    if want != 'auto':
-        return module(mods, want, 'profiles')
-    name = gpu_name()
-    for mid, m in mods.items():
-        match = m.get('gpu', {}).get('match')
-        if mid.startswith('profiles.') and match and match in name:
-            print(f'gsp: GPU "{name}" -> {mid}')
-            return m
-    die(f'no profile matches GPU "{name}"; pass --profile')
+    m, how = choose_profile(mods, want, gpu_query())
+    if m is None:
+        die(f'{how}; pass --profile')
+    if want == 'auto':
+        name, vram, _ = gpu_info(gpu_query())
+        print(f'gsp: GPU "{name}"' + (f' ({vram} MiB)' if vram else '') + f' -> {m["module"]["id"]} ({how})')
+    return m
 
 
 class Context:
@@ -213,6 +258,10 @@ class Context:
         for table in (self.platform.get('env', {}), self.profile.get('env', {}), local.get('env', {})):
             for k, v in table.items():
                 env[k] = expand(str(v), env)
+        if 'TORCH_CUDA_ARCH_LIST' not in env:      # CUDA extensions are built for the GPU in this machine
+            arch = gpu_info(gpu_query())[2]
+            if arch:
+                env['TORCH_CUDA_ARCH_LIST'] = arch
         self.env = env
         rts = {}
         for src in (load_toml(ROOT / 'config/runtimes.toml'), self.platform, local):
@@ -573,17 +622,15 @@ print('@@gsp-doctor ' + json.dumps(r))
 def doctor(mods, platform, profile):
     """What every module declares in [check] (tools on PATH, imports per runtime), checked on this
     machine. Same result as gsp_core::doctor (docs/MODULES.md, "Checking a machine")."""
-    gpu = gpu_name()
-    res = {'gpu': gpu or None, 'profile': None, 'profile_error': None, 'runtimes': {}, 'modules': {}}
+    gpu, vram, arch = gpu_info(gpu_query())
+    res = {'gpu': gpu or None, 'vram_mib': vram, 'arch': arch, 'profile': None, 'profile_how': None,
+           'profile_error': None, 'runtimes': {}, 'modules': {}}
     profiles = [m for mid, m in mods.items() if mid.startswith('profiles.')]
-    if profile == 'auto':
-        hit = [m for m in profiles if m.get('gpu', {}).get('match') and m['gpu']['match'] in gpu]
-        if hit:
-            res['profile'] = hit[0]['module']['id']
-        else:
-            res['profile_error'] = f'no GPU profile matches "{gpu}"' if gpu else 'no NVIDIA GPU found (nvidia-smi)'
+    m, how = choose_profile(mods, profile, gpu_query())
+    if m is None:
+        res['profile_error'] = how
     else:
-        res['profile'] = module(mods, profile, 'profiles')['module']['id']
+        res['profile'], res['profile_how'] = m['module']['id'], how
     ctx = Context(mods, platform, res['profile'] or profiles[0]['module']['id'])
     path = ctx.env.get('PATH', '')
     want = {}
@@ -633,7 +680,8 @@ def cmd_doctor(a):
     if a.json:
         print(json.dumps(res, indent=1))
     else:
-        print(f'GPU      {res["gpu"] or "none"}  ->  ' + (res['profile'] or f'NOT OK: {res["profile_error"]}'))
+        gpu = (res['gpu'] or 'none') + (f' ({res["vram_mib"]} MiB, compute {res["arch"]})' if res['vram_mib'] else '')
+        print(f'GPU      {gpu}  ->  ' + (f'{res["profile"]} ({res["profile_how"]})' if res['profile'] else f'NOT OK: {res["profile_error"]}'))
         for rt, info in res['runtimes'].items():
             print(f'runtime  {rt:<6} {info["python"] or "-"}' + (f'  NOT OK: {info["error"]}' if info['error'] else ''))
         for mid, r in res['modules'].items():

@@ -68,7 +68,8 @@ pub struct Shared {
     pub root: PathBuf,
     pub mods: Modules,
     pub load_error: Option<String>,
-    /// nvidia-smi GPU name, filled by a background thread at startup
+    /// nvidia-smi line "<name>, <MiB>, <compute cap>" (util::gpu_query), filled by a background
+    /// thread at startup
     pub gpu: Arc<Mutex<Option<String>>>,
     /// machine check (Setup tab), run in the background at startup
     pub doctor: setup_view::Doctor,
@@ -77,8 +78,11 @@ pub struct Shared {
 }
 
 impl Shared {
-    pub fn gpu_name(&self) -> String {
+    pub fn gpu_line(&self) -> String {
         self.gpu.lock().unwrap().clone().unwrap_or_default()
+    }
+    pub fn gpu_name(&self) -> String {
+        util::GpuInfo::parse(&self.gpu_line()).name
     }
     pub fn note(&mut self, msg: impl Into<String>) {
         self.message = Some((msg.into(), false));
@@ -135,7 +139,7 @@ impl Studio {
             };
             let gpu = Arc::new(Mutex::new(None));
             let g = gpu.clone();
-            std::thread::spawn(move || *g.lock().unwrap() = Some(util::gpu_name()));
+            std::thread::spawn(move || *g.lock().unwrap() = Some(util::gpu_query()));
             Shared { root, mods, load_error, gpu, doctor: Default::default(), message: None }
         });
         let mut s = Studio {
@@ -209,7 +213,7 @@ impl eframe::App for Studio {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let gpu = sh.gpu.lock().unwrap().clone();
+                    let gpu = sh.gpu.lock().unwrap().clone().map(|l| util::GpuInfo::parse(&l).name);
                     let root = sh.root.display().to_string();
                     ui.label(egui::RichText::new(format!("GPU: {}", gpu.as_deref().unwrap_or("detecting…"))).weak())
                         .on_hover_ui(move |ui| {

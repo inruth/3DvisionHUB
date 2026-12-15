@@ -3,7 +3,7 @@
 //! (docs/MODULES.md, "Checking a machine").
 use crate::context::Context;
 use crate::manifest::Modules;
-use crate::util::{gpu_name, shlex_quote};
+use crate::util::{gpu_query, shlex_quote, GpuInfo};
 use crate::Result;
 use indexmap::IndexMap;
 use std::path::Path;
@@ -39,7 +39,11 @@ pub struct ModuleCheck {
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Report {
     pub gpu: Option<String>,
+    pub vram_mib: Option<u64>,
+    pub arch: Option<String>,
     pub profile: Option<String>,
+    /// how `auto` chose it: by name, by VRAM, smallest profile (or "chosen")
+    pub profile_how: Option<String>,
     pub profile_error: Option<String>,
     pub runtimes: IndexMap<String, RuntimeCheck>,
     pub modules: IndexMap<String, ModuleCheck>,
@@ -55,11 +59,15 @@ impl Report {
 
     /// The text `bin/gsp doctor` prints.
     pub fn text(&self) -> String {
-        let mut o = format!(
-            "GPU      {}  ->  {}\n",
-            self.gpu.as_deref().unwrap_or("none"),
-            self.profile.clone().unwrap_or_else(|| format!("NOT OK: {}", self.profile_error.as_deref().unwrap_or("")))
-        );
+        let mut gpu = self.gpu.clone().unwrap_or_else(|| "none".into());
+        if let Some(v) = self.vram_mib {
+            gpu += &format!(" ({v} MiB, compute {})", self.arch.as_deref().unwrap_or("?"));
+        }
+        let prof = match &self.profile {
+            Some(p) => format!("{p} ({})", self.profile_how.as_deref().unwrap_or("")),
+            None => format!("NOT OK: {}", self.profile_error.as_deref().unwrap_or("")),
+        };
+        let mut o = format!("GPU      {gpu}  ->  {prof}\n");
         for (rt, i) in &self.runtimes {
             o += &format!("runtime  {rt:<6} {}", i.python.as_deref().unwrap_or("-"));
             if let Some(e) = &i.error {
@@ -96,30 +104,28 @@ fn strs(v: Option<&Value>) -> Vec<String> {
     v.and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
-/// Check this machine. `profile` is a profile name or `auto`; without a matching GPU the first
-/// profile is used for the environment and `profile_error` says why.
+/// Check this machine. `profile` is a profile name or `auto`; without a usable GPU the first
+/// profile is used for the environment and `profile_error` says why. `gpu` gives a
+/// `util::gpu_query` line.
 pub fn check(mods: &Modules, platform: &str, profile: &str) -> Result<Report> {
-    check_with_gpu(mods, platform, profile, &gpu_name)
+    check_with_gpu(mods, platform, profile, &gpu_query)
 }
 
 pub fn check_with_gpu(mods: &Modules, platform: &str, profile: &str, gpu: &dyn Fn() -> String) -> Result<Report> {
-    let name = gpu();
-    let mut res = Report { gpu: Some(name.clone()).filter(|g| !g.is_empty()), ..Default::default() };
+    let line = gpu();
+    let g = GpuInfo::parse(&line);
+    let mut res = Report { gpu: Some(g.name.clone()).filter(|n| !n.is_empty()), vram_mib: g.vram_mib, arch: g.arch.clone(), ..Default::default() };
     let profiles: Vec<&String> = mods.map.keys().filter(|k| k.starts_with("profiles.")).collect();
-    if profile == "auto" {
-        let hit = mods.map.iter().find(|(id, m)| {
-            id.starts_with("profiles.") && m.gpu_match.as_deref().is_some_and(|mt| !mt.is_empty() && name.contains(mt))
-        });
-        match hit {
-            Some((id, _)) => res.profile = Some(id.clone()),
-            None if name.is_empty() => res.profile_error = Some("no NVIDIA GPU found (nvidia-smi)".into()),
-            None => res.profile_error = Some(format!("no GPU profile matches \"{name}\"")),
+    match crate::context::pick_profile(mods, profile, &|| line.clone()) {
+        Ok((m, how)) => {
+            res.profile = Some(m.id.clone());
+            res.profile_how = Some(how.into());
         }
-    } else {
-        res.profile = Some(mods.get(profile, Some("profiles"))?.id.clone());
+        // same wording as bin/gsp's doctor: without the runner's "; pass --profile"
+        Err(e) => res.profile_error = Some(e.0.trim_end_matches("; pass --profile").to_string()),
     }
     let use_profile = res.profile.clone().or_else(|| profiles.first().map(|s| s.to_string())).unwrap_or_default();
-    let ctx = Context::with_gpu(mods, platform, &use_profile, &|| name.clone())?;
+    let ctx = Context::with_gpu(mods, platform, &use_profile, &|| line.clone())?;
     let path = ctx.env.get("PATH").cloned().unwrap_or_default();
 
     let checks: Vec<(&String, Option<&toml::Table>)> =

@@ -8,7 +8,7 @@ it never needs to know what is inside a module.
 ```
 modules/
 ├── platform/   cuda13                      select: one     toolchain + Python runtimes built for it
-├── profiles/   rtx4060  rtx4090            select: one     GPU profile; only the chosen one is loaded
+├── profiles/   rtx4060 vram12 vram16 rtx4090  one         GPU profile (8/12/16/24 GB); only the chosen one is loaded
 ├── ingest/     video  ros2bag              select: one     raw input  -> image_set
 ├── slam/       loop2d                      select: many    ros2bag + LiDAR trajectory -> loop-closed trajectory
 ├── sfm/        colmap                      select: one     image_set  -> colmap_dataset
@@ -75,7 +75,28 @@ help    = "Training iterations."
 
 A profile is selected once per run and is the only profile file read. Besides `[env]` it can
 override any module's params, keyed by module id. This is how per-GPU variants are handled
-without duplicating modules:
+without duplicating modules.
+
+`--profile auto` (the default) asks `nvidia-smi` for the GPU's name, memory and compute capability:
+
+1. a profile whose `[gpu].match` is in the GPU name, if its `[gpu].vram_mib` is within 15 % of the
+   GPU's memory (so an RTX 4060 Ti 16 GB does not get the 8 GB RTX 4060 profile);
+2. else the profile with the largest `vram_mib` that fits the GPU (2 % slack);
+3. a GPU smaller than every profile gets the smallest one; the trainers' `fit` scripts then lower
+   resolution and caps to the memory actually free (see "Memory").
+
+```toml
+[gpu]
+match    = "4060"      # optional: a GPU this profile was tested on
+vram_mib = 8188        # the memory it is sized for
+```
+
+`TORCH_CUDA_ARCH_LIST` (what CUDA extensions are compiled for) is set to the GPU's compute
+capability unless the environment, a module's `[env]` or `config/local.toml` sets it.
+`GSP_GPU="<name>, <MiB>, <compute cap>"` stands in for `nvidia-smi`, to see what another GPU
+would get (`GSP_GPU="NVIDIA GeForce RTX 3060, 12288, 8.6" bin/gsp doctor`).
+
+Overrides look like this:
 
 ```toml
 [overrides."trainers.inria3dgs"]
@@ -117,7 +138,7 @@ hint    = "COLMAP 3.12 or newer on PATH; pycolmap comes with ./setup.sh."   # sh
 
 Imports run in the runtime as an entry would (its `source` / `activate`, `PYTHONPATH` with
 `lib/`); `torch` must also see a CUDA GPU. A module is ready when every tool and import is
-there. `doctor --json` gives `gpu`, `profile` (or `profile_error`), `runtimes` (python, error)
+there. `doctor --json` gives `gpu`, `vram_mib`, `arch`, `profile` and `profile_how` (or `profile_error`), `runtimes` (python, error)
 and `modules` (`ok`, `missing`, `hint`); the exit code is 0 only when everything is ready.
 Optional speed-ups (e.g. `fused_ssim`, which Inria falls back from) are not listed.
 

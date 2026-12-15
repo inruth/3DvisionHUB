@@ -109,13 +109,51 @@ pub fn hostname() -> String {
 
 /// First GPU name from nvidia-smi ("" if none).
 pub fn gpu_name() -> String {
-    std::process::Command::new("nvidia-smi")
-        .args(["--query-gpu=name", "--format=csv,noheader"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next().map(str::to_string))
-        .unwrap_or_default()
+    GpuInfo::parse(&gpu_query()).name
+}
+
+/// `<name>, <memory MiB>, <compute cap>` of the first GPU (`GSP_GPU` overrides), "" if none.
+/// Queried once per process.
+pub fn gpu_query() -> String {
+    if let Ok(g) = std::env::var("GSP_GPU") {
+        return g;
+    }
+    static Q: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    Q.get_or_init(|| {
+        std::process::Command::new("nvidia-smi")
+            .args(["--query-gpu=name,memory.total,compute_cap", "--format=csv,noheader,nounits"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next().map(|l| l.trim().to_string()))
+            .unwrap_or_default()
+    })
+    .clone()
+}
+
+/// A `gpu_query()` line taken apart; a bare GPU name is fine too (no memory, no arch).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GpuInfo {
+    pub name: String,
+    pub vram_mib: Option<u64>,
+    /// compute capability, e.g. "8.9" (= TORCH_CUDA_ARCH_LIST)
+    pub arch: Option<String>,
+}
+
+impl GpuInfo {
+    pub fn parse(line: &str) -> GpuInfo {
+        let parts: Vec<&str> = line.split(", ").collect();
+        if parts.len() >= 3 {
+            let (v, a) = (parts[parts.len() - 2].trim(), parts[parts.len() - 1].trim());
+            let arch_ok = a.split_once('.').is_some_and(|(x, y)| {
+                !x.is_empty() && !y.is_empty() && x.chars().all(|c| c.is_ascii_digit()) && y.chars().all(|c| c.is_ascii_digit())
+            });
+            if let (Ok(v), true) = (v.parse::<u64>(), arch_ok) {
+                return GpuInfo { name: parts[..parts.len() - 2].join(", "), vram_mib: Some(v), arch: Some(a.to_string()) };
+            }
+        }
+        GpuInfo { name: line.to_string(), vram_mib: None, arch: None }
+    }
 }
 
 /// Is `pid` a live process on this machine?

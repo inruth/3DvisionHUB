@@ -1,0 +1,29 @@
+[module]
+id          = "profiles.vram12"
+name        = "12 GB"
+category    = "profiles"
+select      = "one"
+description = "12 GB GPU (RTX 3060 12 GB, 4070, 5070 class). Images in host RAM, 1280 px training width."
+
+[gpu]
+vram_mib = 12000         # --profile auto picks the largest profile whose vram_mib fits the GPU
+
+# Between the 8 GB and 24 GB profiles; not tested on a 12 GB card yet. Each trainer's fit
+# script still lowers resolution / devices / caps to the memory actually free (docs/MODULES.md "Memory").
+[overrides."trainers.inria3dgs"]
+data_device        = "cpu"     # all training images as float on the GPU would not fit at this size
+max_width          = 1280
+densify_until_iter = 15000
+
+[overrides."trainers.3dgut"]
+max_width = 1280
+
+[overrides."trainers.gsplat"]
+max_width   = 1280
+data_device = "cpu"
+cap_max     = 1500000
+
+[entries.main]
+run     = "../../platform/cuda13/check.sh"
+runtime = "system"
+outputs = {}

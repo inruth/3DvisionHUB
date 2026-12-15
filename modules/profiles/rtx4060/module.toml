@@ -1,17 +1,13 @@
 [module]
 id          = "profiles.rtx4060"
-name        = "RTX 4060 (8 GB)"
+name        = "8 GB (RTX 4060)"
 category    = "profiles"
 select      = "one"
-description = "8 GB laptop GPU. Images stay in host RAM, training resolution capped, earlier densify stop."
+description = "8 GB GPU, tested on an RTX 4060 laptop. Also used for smaller cards; fit scripts lower settings to their memory. Images stay in host RAM, training resolution capped, earlier densify stop."
 
 [gpu]
-match    = "4060"        # substring of the nvidia-smi name, used by --profile auto
-vram_mib = 8188
-arch     = "8.9"
-
-[env]
-TORCH_CUDA_ARCH_LIST = "8.9"
+match    = "4060"        # substring of the nvidia-smi name: --profile auto picks this profile first
+vram_mib = 8188          # else auto picks the largest profile whose vram_mib fits the GPU
 
 # Per-module param overrides. Only modules whose behaviour depends on the GPU appear here;
 # everything else (COLMAP, cleanup, eval) is the same on every profile.

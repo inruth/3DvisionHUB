@@ -172,3 +172,31 @@ runtime = "system"
     assert_eq!(rep.profile.as_deref(), Some("profiles.rtx4060"));
     std::fs::remove_dir_all(&t).unwrap();
 }
+
+#[test]
+fn profile_by_name_then_vram() {
+    use gsp_core::context::pick_profile;
+    let mods = Modules::load(&root()).unwrap();
+    let pick = |line: &str| pick_profile(&mods, "auto", &|| line.to_string()).map(|(m, how)| (m.id.clone(), how)).map_err(|e| e.0);
+    let ok = |line: &str, id: &str, how: &str| assert_eq!(pick(line), Ok((format!("profiles.{id}"), how)), "{line}");
+    ok("NVIDIA GeForce RTX 4060 Laptop GPU, 8188, 8.9", "rtx4060", "by name");
+    ok("NVIDIA GeForce RTX 4060 Laptop GPU", "rtx4060", "by name");        // no memory known: name alone
+    ok("NVIDIA GeForce RTX 4060 Ti, 16380, 8.9", "vram16", "by VRAM");     // same name, twice the memory
+    ok("NVIDIA GeForce RTX 3060, 12288, 8.6", "vram12", "by VRAM");
+    ok("NVIDIA GeForce RTX 4070, 12282, 8.9", "vram12", "by VRAM");
+    ok("NVIDIA GeForce RTX 5080, 16303, 12.0", "vram16", "by VRAM");
+    ok("NVIDIA GeForce RTX 3090, 24576, 8.6", "rtx4090", "by VRAM");
+    ok("NVIDIA RTX A6000, 49140, 8.6", "rtx4090", "by VRAM");
+    ok("NVIDIA GeForce GTX 1660 Ti, 6144, 7.5", "rtx4060", "smallest profile");
+    assert!(pick("Some GPU").unwrap_err().contains("no GPU profile matches \"Some GPU\""));
+    assert!(pick("").unwrap_err().contains("no NVIDIA GPU found"));
+    assert_eq!(pick_profile(&mods, "vram12", &|| unreachable!()).unwrap().1, "chosen");
+
+    // TORCH_CUDA_ARCH_LIST comes from the GPU unless the environment already sets it
+    let ctx = gsp_core::Context::with_gpu(&mods, "cuda13", "auto", &|| "NVIDIA GeForce RTX 3060, 12288, 8.6".into()).unwrap();
+    assert_eq!(ctx.auto_note.as_deref(), Some("GPU \"NVIDIA GeForce RTX 3060\" (12288 MiB) -> profiles.vram12 (by VRAM)"));
+    if std::env::var_os("TORCH_CUDA_ARCH_LIST").is_none() {
+        assert_eq!(ctx.env.get("TORCH_CUDA_ARCH_LIST").map(String::as_str), Some("8.6"));
+    }
+    assert_eq!(gsp_core::util::GpuInfo::parse("A, B GPU, 8188, 8.9").name, "A, B GPU");
+}

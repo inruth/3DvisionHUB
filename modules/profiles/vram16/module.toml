@@ -1,0 +1,29 @@
+[module]
+id          = "profiles.vram16"
+name        = "16 GB"
+category    = "profiles"
+select      = "one"
+description = "16 GB GPU (RTX 4060 Ti 16 GB, 4080, 5080 class). Images in host RAM, 1600 px training width."
+
+[gpu]
+vram_mib = 16000         # --profile auto picks the largest profile whose vram_mib fits the GPU
+
+# Between the 8 GB and 24 GB profiles; not tested on a 16 GB card yet. Each trainer's fit
+# script still lowers resolution / devices / caps to the memory actually free (docs/MODULES.md "Memory").
+[overrides."trainers.inria3dgs"]
+data_device        = "cpu"     # all training images as float on the GPU would not fit at this size
+max_width          = 1600
+densify_until_iter = 15000
+
+[overrides."trainers.3dgut"]
+max_width = 1600
+
+[overrides."trainers.gsplat"]
+max_width   = 1600
+data_device = "cpu"
+cap_max     = 2000000
+
+[entries.main]
+run     = "../../platform/cuda13/check.sh"
+runtime = "system"
+outputs = {}

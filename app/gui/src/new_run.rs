@@ -47,6 +47,8 @@ pub struct NewRun {
     last_good: Option<Vec<gsp_core::plan::PlannedNode>>,
     dirty: bool,
     seen_gpu: String,
+    /// the profile is the one the GPU gets (not picked by hand), so follow the GPU when it is detected
+    profile_from_gpu: bool,
     data_in: Vec<String>,
     children: Vec<(String, Child, PathBuf)>,
 }
@@ -66,6 +68,7 @@ impl NewRun {
             .unwrap_or(0);
         if self.profile.is_empty() || self.profile == "auto" {
             self.profile = default_profile(sh);
+            self.profile_from_gpu = true;
         }
         self.load_pipeline(sh, false);
     }
@@ -195,6 +198,7 @@ impl NewRun {
         if let Some(p) = req.profile {
             self.profile = short(&p).to_string();
         }
+        self.profile_from_gpu = self.profile == "auto";
         if self.profile == "auto" {
             self.profile = default_profile(sh);
         }
@@ -245,9 +249,9 @@ impl NewRun {
     }
 
     fn replan(&mut self, sh: &Shared) {
-        self.seen_gpu = sh.gpu_name();
+        self.seen_gpu = sh.gpu_line();
         self.plan = self.request().map(|req| {
-            let gpu = sh.gpu_name();
+            let gpu = sh.gpu_line();
             plan_with_gpu(&sh.mods, &req, &move || gpu.clone()).map_err(|e| e.0)
         });
         if let Some(Ok(p)) = &self.plan {
@@ -258,7 +262,12 @@ impl NewRun {
 
     /// Returns the run directory when a run was started.
     pub fn ui(&mut self, root_ui: &mut egui::Ui, sh: &mut Shared) -> Option<PathBuf> {
-        if self.dirty || (self.profile == "auto" && self.seen_gpu != sh.gpu_name()) {
+        if self.profile_from_gpu && self.seen_gpu != sh.gpu_line() {
+            // the GPU was detected after the form opened: switch to its profile unless one was picked
+            self.profile = default_profile(sh);
+            self.dirty = true;
+        }
+        if self.dirty || (self.profile == "auto" && self.seen_gpu != sh.gpu_line()) {
             self.replan(sh);
         }
         let mut started = None;
@@ -473,10 +482,20 @@ impl NewRun {
             ui.end_row();
             ui.label("GPU profile");
             ui.horizontal(|ui| {
-                for m in sh.mods.in_category("profiles") {
+                let mut ps: Vec<_> = sh.mods.in_category("profiles").collect();
+                ps.sort_by_key(|m| (m.gpu_vram.unwrap_or(u64::MAX), m.id.clone()));
+                for m in ps {
                     if ui.radio_value(&mut self.profile, short(&m.id).to_string(), &m.name).on_hover_text(&m.description).changed() {
+                        self.profile_from_gpu = false;
                         changed = true;
                     }
+                }
+                let line = sh.gpu_line();
+                if !line.is_empty() {
+                    match gsp_core::context::pick_profile(&sh.mods, "auto", &|| line.clone()) {
+                        Ok((m, how)) => ui.label(RichText::new(format!("this GPU: {} ({how})", m.name)).weak()),
+                        Err(_) => ui.label(RichText::new("no profile fits this GPU; pick one").color(ORANGE)),
+                    };
                 }
             });
             ui.end_row();
@@ -709,10 +728,16 @@ impl NewRun {
     }
 }
 
-/// RTX 4060 profile when there is one, else the first GPU profile.
+/// The profile `auto` gives this GPU (by name or VRAM); before the GPU is known, or without one,
+/// the smallest profile.
 fn default_profile(sh: &Shared) -> String {
-    let ids: Vec<String> = sh.mods.in_category("profiles").map(|m| short(&m.id).to_string()).collect();
-    ids.iter().find(|x| x.as_str() == "rtx4060").or(ids.first()).cloned().unwrap_or_else(|| "rtx4060".into())
+    let line = sh.gpu_line();
+    if let Ok((m, _)) = gsp_core::context::pick_profile(&sh.mods, "auto", &|| line.clone()) {
+        return short(&m.id).to_string();
+    }
+    let mut ps: Vec<_> = sh.mods.in_category("profiles").collect();
+    ps.sort_by_key(|m| m.gpu_vram.unwrap_or(u64::MAX));
+    ps.first().map(|m| short(&m.id).to_string()).unwrap_or_else(|| "rtx4060".into())
 }
 
 fn auto_name(pl: &Pipeline) -> String {

@@ -103,7 +103,7 @@ pub struct Plan {
 }
 
 pub fn plan(mods: &Modules, req: &Request) -> Result<Plan> {
-    plan_with_gpu(mods, req, &gpu_name)
+    plan_with_gpu(mods, req, &crate::util::gpu_query)
 }
 
 pub fn plan_with_gpu(mods: &Modules, req: &Request, gpu: &dyn Fn() -> String) -> Result<Plan> {
