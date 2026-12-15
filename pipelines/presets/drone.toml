@@ -1,0 +1,15 @@
+# Drone video: smooth, slow motion, so fewer frames per second are enough.
+# Orbits revisit the same view, so exhaustive matching helps close the loop.
+
+[menu]                   # a Setup under From "Video file" in GSP Studio
+from     = "Video file"
+setup    = "Drone video"
+pipeline = "video_to_splat"
+
+[params."ingest.video"]
+fps        = 2
+sharp_pick = 2
+
+[params."sfm.colmap"]
+camera_model = "OPENCV"
+matcher      = "exhaustive"

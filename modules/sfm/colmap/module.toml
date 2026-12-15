@@ -1,0 +1,61 @@
+[module]
+id          = "sfm.colmap"
+name        = "COLMAP SfM"
+category    = "sfm"
+select      = "one"
+description = "Features, matching, mapping, best sub-model, undistortion (images and masks) into a colmap_dataset."
+
+[entries.main]
+run     = "sfm.py"
+runtime = "gs"            # pycolmap for model selection; the colmap CLI does the work
+inputs  = { images = "image_set" }
+outputs = { dataset = { type = "colmap_dataset", path = "dataset" } }
+progress = [{ regex = 'Processed file \[(?P<done>\d+)/(?P<total>\d+)\]' },
+            { regex = 'Matching image \[(?P<done>\d+)/(?P<total>\d+)\]' }]       # colmap log lines
+
+[params.camera_model]
+type    = "enum"
+choices = ["OPENCV", "OPENCV_FISHEYE", "PINHOLE", "SIMPLE_PINHOLE", "SIMPLE_RADIAL", "RADIAL"]
+default = "OPENCV"
+help    = "COLMAP camera model. OPENCV_FISHEYE for GoPro wide (also set fov_deg); PINHOLE for already-rectified views."
+
+[params.fov_deg]
+type = "float"
+default = 0.0
+help = "Horizontal field of view (deg) used as focal-length prior; 0 = none. Required for fisheye models (COLMAP >= 4). Focal is still refined."
+
+[params.camera_params]
+type = "str"
+default = ""
+help = "Raw COLMAP camera params (comma separated, in camera_model order) used as prior; overrides fov_deg."
+
+[params.single_camera]
+type = "bool"
+default = true
+help = "One camera for all images (one device, fixed zoom)."
+
+[params.matcher]
+type    = "enum"
+choices = ["auto", "sequential", "exhaustive"]
+default = "auto"
+help    = "auto = exhaustive up to `exhaustive_max` images, sequential above."
+
+[params.exhaustive_max]
+type = "int"
+default = 300
+help = "Image count limit for matcher=auto to pick exhaustive."
+
+[params.overlap]
+type = "int"
+default = 20
+help = "Neighbours matched per image in sequential mode."
+
+[params.use_gpu]
+type = "bool"
+default = true
+help = "GPU SIFT extraction and matching."
+
+[params.min_registered]
+type = "int"
+default = 3
+help = "Fail if the best model registers fewer images than this."

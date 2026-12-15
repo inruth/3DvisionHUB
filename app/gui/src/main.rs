@@ -1,0 +1,252 @@
+//! GSP Studio: desktop front end for the module tree (docs/MODULES.md).
+//!
+//! - New run: pick From (recording) -> To (splat) -> Setup (camera / rig: a pipeline, maybe with a
+//!   preset), inputs, platform/profile, trainer and other slots, reconstruction options,
+//!   optional nodes and param overrides; the plan is resolved live (same code as the runner).
+//! - Runs: every run in data/out with live stage/progress/metrics per node, logs, stop,
+//!   resume from a node, load settings back into the form.
+//! - Modules: browse categories, entries, params and the profile overrides that touch them.
+//!
+//! Runs are executed by `gsp-cli` started as a detached process, so closing this window never
+//! stops a run; this app only reads run.json / status.json and signals the runner to stop.
+mod modules_view;
+mod new_run;
+mod runs_view;
+mod style;
+
+use gsp_core::{manifest, util, Modules};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+fn main() -> eframe::Result {
+    // gsp-studio [--compare RUN_DIR...]: open Runs > Compare with these runs ticked
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let compare: Vec<PathBuf> = match args.first().map(String::as_str) {
+        Some("--compare") => args[1..].iter().map(|a| std::fs::canonicalize(a).unwrap_or_else(|_| PathBuf::from(a))).collect(),
+        Some(a) => {
+            eprintln!("usage: gsp-studio [--compare RUN_DIR...]   (unknown argument {a})");
+            std::process::exit(2);
+        }
+        None => vec![],
+    };
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let root = util::find_root(&cwd).or_else(|| std::env::current_exe().ok().and_then(|e| util::find_root(&e)));
+    let opts = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_title("GSP Studio")
+            .with_app_id("gsp-studio")
+            .with_inner_size([1400.0, 900.0])
+            .with_min_inner_size([900.0, 600.0]),
+        ..Default::default()
+    };
+    eframe::run_native("GSP Studio", opts, Box::new(move |cc| {
+        style::apply(&cc.egui_ctx);
+        let mut st = Studio::new(root);
+        if !compare.is_empty() {
+            st.runs.start_compare(compare);
+            st.tab = Tab::Runs;
+        }
+        if std::env::var("GSP_STUDIO_TAB").as_deref() == Ok("new") {
+            st.tab = Tab::NewRun;
+        }
+        Ok(Box::new(st))
+    }))
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum Tab {
+    NewRun,
+    Runs,
+    Modules,
+}
+
+pub struct Shared {
+    pub root: PathBuf,
+    pub mods: Modules,
+    pub load_error: Option<String>,
+    /// nvidia-smi GPU name, filled by a background thread at startup
+    pub gpu: Arc<Mutex<Option<String>>>,
+    /// one-line feedback shown in the top bar
+    pub message: Option<(String, bool)>,
+}
+
+impl Shared {
+    pub fn gpu_name(&self) -> String {
+        self.gpu.lock().unwrap().clone().unwrap_or_default()
+    }
+    pub fn note(&mut self, msg: impl Into<String>) {
+        self.message = Some((msg.into(), false));
+    }
+    pub fn error(&mut self, msg: impl Into<String>) {
+        self.message = Some((msg.into(), true));
+    }
+}
+
+struct Studio {
+    shared: Option<Shared>,
+    tab: Tab,
+    new_run: new_run::NewRun,
+    runs: runs_view::RunsView,
+    modules: modules_view::ModulesView,
+    frames: u32,
+}
+
+impl Studio {
+    /// GSP_STUDIO_SCREENSHOT=<file.ppm>: write the window to a PPM after a few frames and quit
+    /// (docs and checks without a desktop screenshot tool).
+    fn screenshot(&mut self, ctx: &eframe::egui::Context) {
+        use eframe::egui;
+        let Ok(path) = std::env::var("GSP_STUDIO_SCREENSHOT") else { return };
+        self.frames += 1;
+        if self.frames == 20 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        }
+        let shot = ctx.input(|i| {
+            i.events.iter().find_map(|e| if let egui::Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None })
+        });
+        if let Some(img) = shot {
+            let [w, h] = img.size;
+            let mut buf = format!("P6\n{w} {h}\n255\n").into_bytes();
+            for p in &img.pixels {
+                buf.extend_from_slice(&[p.r(), p.g(), p.b()]);
+            }
+            let _ = std::fs::write(&path, buf);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            ctx.request_repaint();
+        }
+    }
+
+    fn new(root: Option<PathBuf>) -> Studio {
+        let shared = root.map(|root| {
+            let _ = std::env::set_current_dir(&root); // relative paths behave as in the runner
+            let (mods, load_error) = match Modules::load(&root) {
+                Ok(m) => (m, None),
+                Err(e) => (Modules { root: root.clone(), ..Default::default() }, Some(e.0)),
+            };
+            let gpu = Arc::new(Mutex::new(None));
+            let g = gpu.clone();
+            std::thread::spawn(move || *g.lock().unwrap() = Some(util::gpu_name()));
+            Shared { root, mods, load_error, gpu, message: None }
+        });
+        let mut s = Studio {
+            new_run: new_run::NewRun::default(),
+            runs: runs_view::RunsView::default(),
+            modules: modules_view::ModulesView::default(),
+            frames: 0,
+            tab: Tab::NewRun,
+            shared,
+        };
+        if let Some(sh) = &s.shared {
+            s.new_run.init(sh);
+            if !gsp_core::runs::list(&sh.root).is_empty() {
+                s.tab = Tab::Runs;
+            }
+        }
+        s
+    }
+
+    fn reload(&mut self) {
+        let Some(sh) = &mut self.shared else { return };
+        match Modules::load(&sh.root) {
+            Ok(m) => {
+                sh.mods = m;
+                sh.load_error = None;
+                sh.note("modules and pipelines reloaded");
+            }
+            Err(e) => sh.load_error = Some(e.0),
+        }
+        self.new_run.init(sh);
+    }
+}
+
+impl eframe::App for Studio {
+    fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
+        use eframe::egui;
+        let Some(_) = &self.shared else {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.heading("Repo root not found");
+                ui.label("Start gsp-studio inside the 3dgs-pipeline repo, or set GSP_ROOT.");
+            });
+            return;
+        };
+        let mut reload = false;
+        egui::Panel::top("top").show(ui, |ui| {
+            let sh = self.shared.as_mut().unwrap();
+            ui.horizontal(|ui| {
+                ui.heading("GSP Studio");
+                ui.separator();
+                for (t, label) in [(Tab::NewRun, "New run"), (Tab::Runs, "Runs"), (Tab::Modules, "Modules")] {
+                    if ui.selectable_label(self.tab == t, egui::RichText::new(label).size(15.0)).clicked() {
+                        self.tab = t;
+                    }
+                }
+                ui.separator();
+                if ui.button("⟳ Reload").on_hover_text("Re-read module.toml files, pipelines and presets").clicked() {
+                    reload = true;
+                }
+                if let Some((m, is_err)) = sh.message.clone() {
+                    ui.separator();
+                    ui.colored_label(if is_err { style::RED } else { style::GREEN }, m);
+                    if ui.small_button("dismiss").clicked() {
+                        sh.message = None;
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let gpu = sh.gpu.lock().unwrap().clone();
+                    let root = sh.root.display().to_string();
+                    ui.label(egui::RichText::new(format!("GPU: {}", gpu.as_deref().unwrap_or("detecting…"))).weak())
+                        .on_hover_ui(move |ui| {
+                            // read on hover only: the runner updates the learned headroom
+                            let m = gsp_core::machine::Machine::load();
+                            let (bram, bvram) = m.budget();
+                            ui.label(egui::RichText::new("Machine profile").strong());
+                            ui.label(format!("RAM {:.1} GB, swap {:.1} GB, OOM killer: {}", m.ram_mib as f64 / 1024.0, m.swap_mib as f64 / 1024.0, m.oom_killer));
+                            ui.label(format!("VRAM {:.1} GB ({})", m.vram_mib as f64 / 1024.0, m.gpu));
+                            ui.label(format!("Headroom kept free: RAM {:.0} %, VRAM {:.0} % (learned: {} RAM / {} VRAM failures)", m.headroom_ram, m.headroom_vram, m.failures_ram, m.failures_vram));
+                            ui.label(format!("A trainer may use now: RAM {:.1} GB, VRAM {:.1} GB", bram as f64 / 1024.0, bvram as f64 / 1024.0));
+                            ui.label(egui::RichText::new(format!("{}  ·  repo {root}", m.path.display())).weak().small());
+                        });
+                });
+            });
+            if let Some(e) = &sh.load_error {
+                ui.colored_label(style::RED, format!("Module tree error: {e}"));
+            }
+        });
+        if reload {
+            self.reload();
+        }
+        let sh = self.shared.as_mut().unwrap();
+        match self.tab {
+            Tab::NewRun => {
+                if let Some(started) = self.new_run.ui(ui, sh) {
+                    self.runs.select(started);
+                    self.tab = Tab::Runs;
+                }
+            }
+            Tab::Runs => {
+                if let Some(req) = self.runs.ui(ui, sh) {
+                    self.new_run.load_request(sh, req);
+                    self.tab = Tab::NewRun;
+                }
+            }
+            Tab::Modules => self.modules.ui(ui, sh),
+        }
+        for (name, child, log) in self.runs.started.drain(..) {
+            self.new_run.adopt(name, child, log);
+        }
+        self.new_run.reap(sh);
+        self.screenshot(ui.ctx());
+        let busy = self.tab == Tab::Runs || self.new_run.has_children();
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(if busy { 500 } else { 2000 }));
+    }
+}
+
+/// Repo-relative display of a path.
+pub fn rel(root: &std::path::Path, p: &std::path::Path) -> String {
+    p.strip_prefix(root).map(|x| x.display().to_string()).unwrap_or_else(|_| p.display().to_string())
+}
+
+pub fn presets(root: &std::path::Path) -> Vec<String> {
+    manifest::list_presets(root)
+}

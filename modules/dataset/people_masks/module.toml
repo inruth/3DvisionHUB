@@ -1,0 +1,27 @@
+[module]
+id          = "dataset.people_masks"
+name        = "Mask people"
+category    = "dataset"
+select      = "many"
+description = "Remove people (moving or not) from the training signal: Mask R-CNN (torchvision, COCO) person masks are cut out of each image's mask. Run before the hold-out split so test views are scored without them too."
+
+[entries.main]
+run     = "people.py"
+runtime = "gs"
+inputs  = { dataset = "colmap_dataset" }
+outputs = { dataset = { type = "colmap_dataset", path = "dataset" } }
+
+[params.score]
+type = "float"
+default = 0.5
+help = "Detection confidence a person needs (0-1). Lower masks more, including false hits."
+
+[params.dilate_px]
+type = "int"
+default = 12
+help = "Grow each person mask by this many pixels (at full image size): hair, motion blur, shadow edge."
+
+[params.max_side]
+type = "int"
+default = 1024
+help = "Detect on a copy downscaled to this side (px), masks are scaled back up. 0 = full size."

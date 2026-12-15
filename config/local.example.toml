@@ -1,0 +1,12 @@
+# Copy to config/local.toml (git-ignored) and adjust for this machine.
+# Anything here overrides config/runtimes.toml and the platform module.
+
+# [env]
+# THREEDGRUT_DIR = "~/src/3dgrut"
+
+# [runtimes.gs]
+# python = "~/venvs/3dgs/bin/python"
+
+# [runtimes.ros]
+# python = "/usr/bin/python3"
+# source = ["/opt/ros/jazzy/setup.bash"]

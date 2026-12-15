@@ -1,0 +1,22 @@
+[module]
+id          = "ingest.video"
+name        = "Video file"
+category    = "ingest"
+select      = "one"
+description = "Extract frames from any video ffmpeg can read, optionally keeping the sharpest of every N candidates."
+
+[entries.main]
+run     = "extract.sh"
+runtime = "gs"            # opencv for the sharpness pick
+inputs  = { video = "video" }
+outputs = { images = { type = "image_set", path = "." } }
+
+[params.fps]
+type = "float"
+default = 3
+help = "Frames per second kept."
+
+[params.sharp_pick]
+type = "int"
+default = 1
+help = "Extract fps*N candidates and keep the sharpest of each N (variance of Laplacian). 1 = off, 3 = good start."

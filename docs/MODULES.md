@@ -1,0 +1,325 @@
+# Module contract
+
+Every step of the pipeline is a **module**: one folder under `modules/<category>/<name>/`
+with a `module.toml` manifest and its scripts. The future Rust app (and the reference
+runner `bin/gsp` until then) only ever reads `module.toml` files and runs entry scripts;
+it never needs to know what is inside a module.
+
+```
+modules/
+├── platform/   cuda13                      select: one     toolchain + Python runtimes built for it
+├── profiles/   rtx4060  rtx4090            select: one     GPU profile; only the chosen one is loaded
+├── ingest/     video  ros2bag              select: one     raw input  -> image_set
+├── slam/       loop2d                      select: many    ros2bag + LiDAR trajectory -> loop-closed trajectory
+├── sfm/        colmap                      select: one     image_set  -> colmap_dataset
+├── dataset/    holdout_split               select: many    colmap_dataset -> train / test
+│               people_masks  lidar_depth                   colmap_dataset (+ point_cloud) -> colmap_dataset
+├── trainers/   inria3dgs  3dgut  gsplat    select: one     colmap_dataset -> splat_ply
+├── optimize/   lidar_floater_cleanup       select: many    splat_ply -> splat_ply
+├── eval/       masked_metrics              select: many    renders + test set -> report
+│               offpath                                     splat + LiDAR map + test set -> off-path report
+└── fusion/     _template (+ your rigs)     select: one     sensor-rig-specific bag -> colmap_dataset + point_cloud
+```
+
+`fusion/` is the only place where code for **one specific sensor rig / bag** may live.
+Everything else must work on any input of its declared type (rule: no bag-specific
+thresholds, topic names, extrinsics or masks outside `fusion/`).
+
+## Local overlay
+
+`local/` (git-ignored) has the same layout as the repo and is read after it by every runner
+(`bin/gsp`, `gsp-cli`, GSP Studio):
+
+| Path | Read as |
+|---|---|
+| `local/modules/<category>/<name>/module.toml` | more modules (usually `fusion/<your rig>`) |
+| `local/pipelines/*.toml` | more pipelines, listed after the repo's |
+| `local/pipelines/presets/*.toml` | more presets; on a name clash the repo's preset wins |
+
+A module id defined in both places is an error. Your rig, its pipeline, notes and results stay
+out of this repo; `local/` can be its own git repository (or a symlink to one). Start from
+`docs/templates/` (see its README).
+
+## module.toml
+
+```toml
+[module]
+id          = "trainers.inria3dgs"   # <category folder>.<module folder>, unique
+name        = "Inria 3DGS"           # shown in the app
+category    = "trainers"             # = parent folder
+select      = "one"                  # one: radio button in its category | many: checkboxes
+description = "..."
+requires    = ["platform", "profiles"]   # categories that must have a selection to run this module
+
+[env]                                # exported before every entry (platform / profile modules)
+TORCH_CUDA_ARCH_LIST = "8.9"
+
+[entries.main]                       # every module has `main`; more entries are optional (e.g. render)
+run     = "train.sh"                 # relative to the module folder; *.py runs with `runtime`, *.sh with bash
+runtime = "gs"                       # key of a Python runtime (see Runtimes below)
+inputs  = { dataset = "colmap_dataset", init = "point_cloud?" }        # `?` = optional
+outputs = { splat = { type = "splat_ply", path = "splat.ply" } }       # path is relative to the node out dir
+progress = [{ regex = 'Training progress:.*?\|\s*(?P<done>\d+)/(?P<total>\d+)', stage = "train" }]   # optional, see below
+stop_grace = 15                      # optional: seconds between SIGTERM and SIGKILL when stopped
+fit     = "fit.py"                   # optional: fits params to the memory budget before each attempt (see Memory)
+retries = 2                          # optional: extra attempts after an out-of-memory failure (default 2 with fit, else 0)
+
+[params.iterations]                  # shared by all entries of the module
+type    = "int"                      # int | float | bool | str | enum | list
+default = 30000
+help    = "Training iterations."
+# choices = [...]  for enum
+```
+
+### Profile modules
+
+A profile is selected once per run and is the only profile file read. Besides `[env]` it can
+override any module's params, keyed by module id. This is how per-GPU variants are handled
+without duplicating modules:
+
+```toml
+[overrides."trainers.inria3dgs"]
+data_device = "cpu"
+max_width   = 1200
+```
+
+Param precedence (lowest → highest): module default → profile override → pipeline node
+`params` → preset (`pipelines/presets/*.toml`, camera-type param sets) → command line `--set`.
+
+### Platform modules and runtimes
+
+The platform module (CUDA toolkit) owns the Python runtimes whose wheels were built for it,
+because a torch/rasterizer venv built for cu130 is only valid with CUDA 13:
+
+```toml
+[runtimes.gs]
+python   = "~/venvs/3dgs/bin/python"
+[runtimes.grut]
+python   = "${THREEDGRUT_DIR}/.venv/bin/python"
+activate = "${THREEDGRUT_DIR}/.venv/bin/activate"   # sourced before the entry (3DGUT JIT needs it)
+```
+
+Runtimes that do not depend on CUDA (`ros`, `system`) are in `config/runtimes.toml`.
+Machine-specific paths go in `config/local.toml` (git-ignored; copy `config/local.example.toml`),
+which overrides both.
+
+## What an entry script receives
+
+All values are environment variables, so entries can be written in any language:
+
+| Variable | Meaning |
+|---|---|
+| `GSP_ROOT` | repo root |
+| `GSP_MODULE_DIR` | this module's folder |
+| `GSP_OUT` | this node's output folder (created if missing, not cleared; it is also the working directory) |
+| `GSP_IN_<NAME>` | path of input `<name>` (unset if an optional input is not wired) |
+| `GSP_P_<PARAM>` | param value; bools are `0`/`1`, lists are space-separated |
+| `GSP_PLATFORM`, `GSP_PROFILE` | selected module ids |
+| `GSP_PY_<RUNTIME>` | python executable of every runtime (e.g. `GSP_PY_GS`) |
+| `GSP_VENDOR` | `<repo>/vendor` |
+| `GSP_NODE` | pipeline node id (empty for a single `gsp run`) |
+| `PYTHONPATH` | starts with `<repo>/lib`, so `import gsp` / `import colmap_io` work |
+| + `[env]` of platform and profile | e.g. `CUDA_HOME`, `TORCH_CUDA_ARCH_LIST` |
+
+An entry must write every declared (non-optional) output to `GSP_OUT/<path>` and exit 0, or
+exit non-zero. stdout/stderr go to `GSP_OUT/<entry>.log` and the console.
+
+## Reporting to the runner
+
+An entry reports what it is doing by printing lines that start with `@gsp ` on stdout. They are
+ordinary log lines too, so any language can emit them:
+
+| Line | Meaning |
+|---|---|
+| `@gsp stage <label>` | a new phase starts (`features`, `train`, `export`); resets progress |
+| `@gsp progress <done> <total> [label]` | progress within the current stage (`label` = unit, e.g. `images`) |
+| `@gsp metric <key> <value>` | a result worth showing without opening files (`psnr 27.4`, `registered 1200`) |
+
+Helpers: `lib/gsp.py` (`gsp.stage()`, `gsp.progress()` throttled to 1 line/s, `gsp.metric()`,
+`gsp.track(iterable)`) and `lib/gsp.sh` (`gsp_stage`, `gsp_progress`, `gsp_metric`).
+
+For third-party tools that print their own progress (Inria's tqdm bar, COLMAP's
+`Processed file [i/n]`), the entry declares regexes instead of changing the tool:
+`progress = [{ regex = '...(?P<done>\d+)/(?P<total>\d+)', stage = "train" }]`. The runner
+strips ANSI colour codes, splits on `\r` as well as `\n` (so tqdm updates count as lines) and
+tries the patterns on every line that is not an `@gsp` line. `stage` is optional.
+
+Tools that draw nothing when stdout is not a terminal need a shim
+(`trainers/3dgut/progress_shim.py` hooks 3DGRUT's rich progress bar).
+
+## Memory: fit, budgets, retry
+
+**Machine profile.** The first run on a machine writes `~/.config/gsp/machine.toml` (well under
+a second: `/proc/meminfo`, one `nvidia-smi` call, which OOM killer runs). It holds the totals and
+the learned **headroom**, the % of total RAM / VRAM kept free. Delete it to measure again.
+
+| | start | lowest | highest |
+|---|---|---|---|
+| RAM | 20 % | 12 % | 35 % |
+| VRAM | 10 % | 5 % | 25 % |
+
+RAM starts higher because earlyoom / systemd-oomd act at ~10 % free and other apps change what is
+free during a run. After a resource runs out its headroom grows by 10 points; after 5 successful
+fitted steps in a row both shrink by 2 points.
+
+**Fit.** An entry with `fit` gets, before each attempt, the entry's environment plus:
+
+| Variable | Meaning |
+|---|---|
+| `GSP_MEM_RAM_MB`, `GSP_MEM_VRAM_MB` | what the step may use now: free minus headroom (MiB) |
+| `GSP_MEM_HEADROOM_RAM`, `GSP_MEM_HEADROOM_VRAM` | current headroom (%) |
+| `GSP_ATTEMPT` | 1, 2, ... |
+| `GSP_RETRY_REASON` | `ram` / `vram` after an out-of-memory failure, else empty |
+| `GSP_PINNED` | params the user set (`--set`, GUI edits, reconstruction options), space separated |
+
+It prints `@gsp need ram|vram <MiB>` (its estimate) and `@gsp set <param> <value>` (a param
+change for this attempt; the entry sees the new `GSP_P_*`), then exits 0 (non-zero = the step
+fails with its last line). It must be quick: estimate from sizes, never train. Helpers:
+`lib/gsp_fit.py`. The trainers step `max_width` down a fixed ladder (and Inria moves images to
+the CPU first); a VRAM retry of Inria also continues from its newest checkpoint. A param in
+`GSP_PINNED` is never changed: `gsp_fit.set_param` keeps it and logs what fit would have set
+(pin `max_width` to compare runs at one resolution, at your own risk of running out).
+
+**Retry.** A failed attempt counts as out of memory when the log shows a CUDA OOM (`vram`), a
+`MemoryError` / `bad_alloc` (`ram`), or the process was killed (exit 137/143) and the journal shows
+earlyoom / oom-kill / systemd-oomd acting (`ram`). Then the headroom grows, `fit` runs again with
+`GSP_RETRY_REASON`, and the entry runs again, up to `retries` times. Any other failure, and Stop,
+never retry. Every attempt (exit code, `out_of`, params `fit` changed, budget / estimate / peaks) is
+in the status file's `attempts`; the settings that ran are reproducible from it.
+
+**Peaks.** Every entry (fitted or not) is sampled every 2 s: RAM = resident + swapped memory of
+its process group, VRAM = nvidia-smi per-process use. `metrics.peak_ram_mb` / `peak_vram_mb`.
+
+## Status, run record, stopping
+
+**`GSP_OUT/<entry>.status.json`** is written by the runner (not the entry) when the entry starts,
+on every stage/metric line, at most every 0.5 s on progress, and at the end. Written atomically
+(temp file + rename), so a reader never sees half a file.
+
+```json
+{ "schema": 1, "state": "running", "stage": "train",
+  "progress": { "done": 11899, "total": 200000, "fraction": 0.0595, "label": null },
+  "metrics": { "psnr": 19.42 }, "module": "trainers.3dgut", "entry": "main", "node": "train",
+  "pid": 77815, "host": "...", "started": "2026-12-07T13:17:33+05:30", "finished": null,
+  "seconds": null, "exit_code": null, "error": null, "log": "main.log",
+  "outputs": { "splat": "splat.ply", "model": "model" } }
+```
+
+`state`: `running` → `ok` | `failed` | `cancelled`. `failed` also covers a missing declared output
+(`error` says which). If `state` is `running` but `pid` no longer exists on `host`, the runner
+died; show it as interrupted.
+
+**`data/out/<run>/run.json`** (pipeline runs) records everything needed to repeat the run:
+the command line, a copy of the pipeline file (`pipeline.toml`) and its sha256, git commit /
+branch / dirty flag, host and GPU, platform, profile, slot selections, preset, enabled nodes,
+`--from`, `--set` values, external inputs, and per node: module, entry, resolved inputs, **fully
+resolved params**, state (`pending`, `running`, `ok`, `failed`, `cancelled`, `not_run`, `reused`
+(skipped by `--from`, files reused), `disabled` (optional, not enabled)) and the path of its
+status file. A `--from` rerun keeps the previous record as `run.<timestamp>.json`.
+
+Every node is resolved (module, inputs, params, script exists, progress regexes compile) before
+the first one starts, so a configuration error fails at once instead of after training.
+
+**Stopping**: each entry runs in its own process group (session). To stop, send `SIGTERM` to the
+group (`killpg`), then `SIGKILL` after the entry's `stop_grace` (default 15 s). This reaches every
+child (colmap, torch dataloader workers). `bin/gsp` does this on Ctrl+C / SIGTERM, marks the entry
+and the run `cancelled` and does not start further nodes. Entries need no special handling;
+they are expected to lose their partial output.
+
+**Exit codes** of `bin/gsp`: `0` ok, `1` an entry failed, `2` configuration error (nothing ran),
+`130` cancelled. `bin/gsp status [data/out/<run>]` prints a run's state from these files.
+
+## Data types (what flows between nodes)
+
+| Type | On disk |
+|---|---|
+| `video` | one video file |
+| `ros2bag` | rosbag2 folder (`metadata.yaml` + `.mcap`/`.db3`) |
+| `image_set` | folder: `images/**` (+ optional `masks/<image relpath>.png`, 255 = keep) + `frames.csv` (name, timestamp) |
+| `colmap_dataset` | folder: `images/**`, `sparse/0/{cameras,images,points3D}.{bin,txt}`, optional `masks/<image relpath>.png` (COLMAP mask convention, 255 = keep), optional `sparse/0/points3D.ply` |
+| `point_cloud` | `.ply` with x y z (+ red green blue) |
+| `splat_ply` | standard 3DGS `.ply` (SuperSplat / SIBR readable) |
+| `model_dir` | trainer-native model folder (checkpoint etc.) |
+| `render_set` | folder of renders, same relative names as the test set's `images/` |
+| `report` | folder with `summary.json` |
+| `image` | one image file (e.g. a rig mask) |
+| `json` | one JSON file |
+| `tum_trajectory` | TUM text trajectory: `t x y z qx qy qz qw` per line |
+
+Before anything runs, the runners (`bin/gsp`, `gsp-cli`, GSP Studio) check each pipeline input against
+its type: a `ros2bag` must be a folder with `metadata.yaml` or `.mcap`/`.db3`, a `video` a video file,
+`point_cloud`/`splat_ply` a `.ply`, a `tum_trajectory` text whose first data line has 8 numbers, etc.
+A mismatch is a configuration error (exit 2). Types without a rule only have to exist.
+
+Masks are always stored the COLMAP way (separate `masks/` folder). Each trainer adapts them
+to its own convention inside its entry (Inria: RGBA alpha; 3DGUT: `<stem>_mask.png`), so a
+dataset never has to be re-exported per trainer.
+
+## Pipelines
+
+`pipelines/*.toml` wire nodes together. A node names a module, or a **slot** (`slot =
+"trainers"`) that is filled by whatever module the user selects for that category:
+
+```toml
+[[node]]
+id     = "train"
+slot   = "trainers"             # or: module = "trainers.inria3dgs"
+inputs = { dataset = "split.train", init = "fusion.map" }   # <node id>.<output name>  or  a path
+params = { iterations = 30000 }
+```
+
+Node `params` with plain keys apply to whichever module fills the node; a table keyed by
+module id applies only when that module is selected:
+`params = { "trainers.inria3dgs" = { densify_grad_threshold = 0.0001 } }`.
+`optional = true` nodes run only when enabled (`--enable <id>`); inputs from a node that is not
+enabled are left unwired. An input may list alternatives, first enabled one wins:
+`inputs = { dataset = ["split.train", "sfm.dataset"] }`.
+
+**Menu.** A `[menu]` table places the pipeline in GSP Studio's New run pickers: **From** (the kind of
+recording), **To** (what it makes), **Setup** (the camera or rig). A preset with a `[menu]` naming a
+`pipeline` is one more Setup of that pipeline. Without `[menu]` a pipeline is listed under From
+"Other". The runner ignores it.
+
+```toml
+[menu]
+from  = "LiDAR + IMU + 360 camera bag"
+to    = "Splat"
+setup = "My rig: 360 camera + LiDAR"
+help  = "LiDAR poses and map, rig SfM; fusion.myrig"
+order = 2                                # sort key of the From groups
+# in a preset: from + setup + pipeline = "video_to_splat"
+```
+
+A new sensor rig = a `fusion/<rig>` module + a pipeline (both in `local/`, see "Local overlay") whose `[menu]` has the rig's `from` (an
+existing one, e.g. "LiDAR + IMU + 360 camera bag", or a new one) and its own `setup`.
+
+**Options.** `[[option]]` tables name a switch over the pipeline, shown in the GUI under
+"Reconstruction options". One option = optional nodes to enable + node params to set; nothing
+else, so on the command line it is the same `--enable` / `--set`. The GUI greys an option out
+when the module a node runs (e.g. the selected trainer) lacks one of its params, and then also
+switches its nodes off.
+
+```toml
+[[option]]
+id     = "depth"
+label  = "LiDAR depth supervision"
+help   = "depth maps from the LiDAR map; depth loss keeps Gaussians on the scanned surfaces"
+enable = ["depth"]                              # optional nodes
+set    = { train = { depth_weight = 1.0 } }     # node -> param -> value
+```
+
+Trainers share option param names so one option fits all that support it: `exposure` (bool),
+`depth_weight` (float, needs `depths/` in the dataset, from `dataset.lidar_depth`), `pose_opt`
+(bool, gsplat), `freespace_weight` (float, gsplat and inria3dgs, needs `depths/`: opacity penalty on
+Gaussians in space the LiDAR rays passed through; the grid is built by `lib/gsp_freespace.py`). Depth
+and free space work for any capture whose point cloud is metric LiDAR in the cameras' frame (a fusion
+pipeline); a COLMAP sparse cloud is too thin to carve free space from. A `colmap_dataset` may carry `depths/<image without ext>.png` (uint16 inverse
+depth, `depths/depth_params.json` gives the scale; 0 = no depth), at any size.
+
+A model trained with `exposure` carries `model/exposure.json` (`{image name: 3x4}`, Inria's layout:
+`img @ M[:, :3] + M[:, 3]`, before clamping). Render entries apply it (`render_exposure = borrow`,
+default): training views use their own transform, any other view interpolates one from the
+training views of the same slot (path with the capture-moment number taken out) at the nearest
+earlier and later moments. `lib/gsp_exposure.py` does the lookup for every trainer.
+
+Outputs land in `data/out/<run name>/<node id>/`.

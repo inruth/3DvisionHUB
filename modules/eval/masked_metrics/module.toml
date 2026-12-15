@@ -1,0 +1,22 @@
+[module]
+id          = "eval.masked_metrics"
+name        = "Masked PSNR / SSIM / LPIPS"
+category    = "eval"
+select      = "many"
+description = "Score renders against a test colmap_dataset on unmasked pixels only. Same metric code for every trainer."
+
+[entries.main]
+run     = "metrics.py"
+runtime = "grut"            # needs torch + torchmetrics (LPIPS VGG)
+inputs  = { renders = "render_set", test = "colmap_dataset" }
+outputs = { report = { type = "report", path = "." } }
+
+[params.max_width]
+type = "int"
+default = 1200
+help = "Score at most this width: renders and GT are downscaled to it (LPIPS VGG memory grows with size). 0 = render size."
+
+[params.lpips]
+type = "bool"
+default = true
+help = "Compute LPIPS (VGG). Off = PSNR/SSIM only, faster."

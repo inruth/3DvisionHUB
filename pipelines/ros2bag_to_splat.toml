@@ -1,0 +1,81 @@
+# Any ROS 2 bag with a camera topic -> COLMAP -> splat. No rig-specific code; for a known
+# sensor rig with LiDAR poses use its fusion pipeline instead (see modules/fusion/_template).
+#   bin/gsp pipeline pipelines/ros2bag_to_splat.toml --input bag=data/in/my_bag \
+#       [--set frames.camera_topic=/cam/image_raw] [--set frames.equirect_views=4 --set sfm.camera_model=PINHOLE]
+name        = "ROS 2 bag to splat"
+description = "Frames from one camera topic of any bag, COLMAP poses, one trainer."
+
+[menu]                   # GSP Studio New run: From -> To -> Setup
+from  = "Camera + IMU + GPS bag"         # placeholder name until the phone rig exists
+to    = "Splat"
+setup = "Generic (any camera topic)"
+help  = "uses only the camera topic for now (COLMAP poses); IMU / GPS not used yet"
+order = 3
+
+[inputs]
+bag = { type = "ros2bag", help = "rosbag2 folder (metadata.yaml + .mcap / .db3)" }
+
+[select]
+platform = "cuda13"
+profiles = "auto"
+trainers = "inria3dgs"
+
+[[node]]
+id     = "frames"
+module = "ingest.ros2bag"
+inputs = { bag = "$bag" }
+
+[[node]]
+id     = "sfm"
+module = "sfm.colmap"
+inputs = { images = "frames.images" }
+
+[[node]]
+id       = "people"
+module   = "dataset.people_masks"
+optional = true                      # option "people"
+inputs   = { dataset = "sfm.dataset" }
+
+[[node]]
+id       = "split"
+module   = "dataset.holdout_split"
+optional = true
+inputs   = { dataset = ["people.dataset", "sfm.dataset"] }
+
+[[node]]
+id     = "train"
+slot   = "trainers"
+inputs = { dataset = ["split.train", "people.dataset", "sfm.dataset"] }   # train views only when the split is enabled
+
+[[node]]
+id       = "render"
+slot     = "trainers"
+entry    = "render"
+optional = true
+inputs   = { model = "train.model", cameras = "split.test" }
+
+[[node]]
+id       = "eval"
+module   = "eval.masked_metrics"
+optional = true
+inputs   = { renders = "render.renders", test = "split.test" }
+
+# ---- reconstruction options: GUI checkboxes ("Reconstruction options"); each one is only
+# --enable <node> / --set <node>.<param>=..., usable on the command line the same way.
+[[option]]
+id    = "exposure"
+label = "Exposure compensation"
+help  = "learned colour transform per training image (auto-exposure / white balance)"
+set   = { train = { exposure = true } }
+
+[[option]]
+id     = "people"
+label  = "Mask people"
+help   = "cut detected people out of train and test masks (Mask R-CNN)"
+enable = ["people"]
+
+[[option]]
+id    = "pose"
+label = "Refine camera poses"
+help  = "small pose corrections learned while training (gsplat)"
+set   = { train = { pose_opt = true } }

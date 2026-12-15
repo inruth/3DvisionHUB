@@ -1,0 +1,114 @@
+[module]
+id          = "trainers.inria3dgs"
+name        = "Inria 3DGS"
+category    = "trainers"
+select      = "one"
+description = "graphdeco-inria/gaussian-splatting (vendor/gaussian-splatting, CUDA 13 patched rasterizer). Pinhole cameras only."
+requires    = ["platform", "profiles"]
+
+[entries.main]
+run     = "train.sh"
+runtime = "gs"
+fit     = "fit.py"                 # sets max_width / data_device / densify to the memory budget
+retries = 2                        # after an out-of-memory failure (docs/MODULES.md "Memory")
+inputs  = { dataset = "colmap_dataset", init = "point_cloud?" }
+outputs = { splat = { type = "splat_ply", path = "splat.ply" }, model = { type = "model_dir", path = "model" } }
+progress = [{ regex = 'Training progress:.*?\|\s*(?P<done>\d+)/(?P<total>\d+)', stage = "train" }]   # tqdm bar of train.py
+
+[entries.render]                   # render any camera set (e.g. the hold-out views) for eval
+run     = "render.py"
+runtime = "gs"
+inputs  = { model = "model_dir", cameras = "colmap_dataset" }
+outputs = { renders = { type = "render_set", path = "renders" } }
+
+[params.iterations]
+type = "int"
+default = 30000
+help = "Training iterations."
+
+[params.max_width]
+type = "int"
+default = 1600
+help = "Train at most this image width (px); wider images are downscaled while loading. 0 = full size. Set by the profile."
+
+[params.data_device]
+type    = "enum"
+choices = ["cuda", "cpu"]
+default = "cuda"
+help    = "Where training images live. cpu saves VRAM (8 GB GPUs). Set by the profile."
+
+[params.densify_until_iter]
+type = "int"
+default = 15000
+help = "Stop densification at this iteration. Set by the profile."
+
+[params.densification_interval]
+type = "int"
+default = 100
+help = "Densify every N iterations."
+
+[params.densify_grad_threshold]
+type = "float"
+default = 0.0002
+help = "Lower = more Gaussians. 0.0001 gave +detail on the LiDAR capture."
+
+[params.sh_degree]
+type = "int"
+default = 3
+help = "Spherical-harmonics degree."
+
+[params.exposure]
+type = "bool"
+default = false
+help = "Per-image exposure compensation: a learned 3x4 colour transform per training image (auto-exposure / white-balance changes), saved as model/exposure.json. Rendering borrows it for other views (render_exposure)."
+
+[params.render_exposure]
+type    = "enum"
+choices = ["borrow", "off"]
+default = "borrow"
+help    = "render, models trained with exposure: borrow = training views keep their own transform, other views interpolate it from the same camera slot at the nearest earlier/later capture moments (indoor capture: held-out PSNR 24.1 -> 27.7 dB); off = identity (the scene's mean colour)."
+
+[params.exposure_moment_regex]
+type    = "str"
+default = '(\d+)'
+help    = "render_exposure = borrow: the first group in the image file name is the capture moment (a number); the rest of the path is the slot (e.g. camera direction v2/)."
+
+[params.depth_weight]
+type = "float"
+default = 0.0
+help = "Depth loss weight (L1 on inverse depth, decays 100x over training) where the dataset has depths/ (dataset.lidar_depth). 0 = off."
+
+[params.checkpoint_every]
+type = "int"
+default = 5000
+help = "Save a training checkpoint every N iterations (a VRAM retry continues from the newest). 0 = off. Deleted after success."
+
+[params.start_checkpoint]
+type = "str"
+default = ""
+help = "Continue from this chkpnt*.pth. Set by fit on a VRAM retry; normally empty."
+
+[params.extra_args]
+type = "str"
+default = ""
+help = "Passed verbatim to train.py."
+
+[params.freespace_weight]
+type = "float"
+default = 0.0
+help = "LiDAR free-space penalty (as in gsplat): opacity of the Gaussians a view draws whose centre lies in space LiDAR rays passed through. Needs depths/ (dataset.lidar_depth); grid built before training by lib/gsp_freespace.py. 0 = off."
+
+[params.freespace_voxel]
+type = "float"
+default = 0.05
+help = "freespace_weight: grid voxel size (m)."
+
+[params.freespace_margin]
+type = "float"
+default = 0.05
+help = "freespace_weight: a ray is free up to this many metres (+3 % of the depth) before the LiDAR surface."
+
+[params.freespace_min_hits]
+type = "int"
+default = 2
+help = "freespace_weight: a voxel is free when at least this many views' rays passed through it."

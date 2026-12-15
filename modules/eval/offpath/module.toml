@@ -1,0 +1,57 @@
+[module]
+id          = "eval.offpath"
+name        = "Off-path score (LiDAR-warped photos)"
+category    = "eval"
+select      = "many"
+description = "Score a splat from viewpoints beside the capture path, where held-out PSNR is blind (floaters, haze, smears). Each test photo's camera is moved by the offsets; the photo is re-projected into the moved view through the LiDAR map (occlusion-checked) and the render is scored against it. Also reports on-path (offset 0) on the same pixels, depth ghosts and sharpness. Works on any splat_ply; needs a point cloud in the cameras' metric frame (LiDAR-posed datasets)."
+
+[entries.main]
+run     = "offpath.py"
+runtime = "gs"              # gsplat rasterizer, torch, scipy
+inputs  = { splat = "splat_ply", map = "point_cloud", test = "colmap_dataset", cleaned = "splat_ply?" }   # cleaned: the same splat after cleanup, scored on the same warps (metrics clean_*)
+outputs = { report = { type = "report", path = "." } }
+
+[params.offsets]
+type    = "str"
+default = "right=0.5,0,0; left=-0.5,0,0; up=0,-0.3,0; back=0,0,-0.7"
+help    = "name=x,y,z camera moves in metres, in each camera's own frame (x right, y down, z forward); ';'-separated."
+
+[params.width]
+type = "int"
+default = 480
+help = "Render / score width in px (height follows the camera aspect)."
+
+[params.every]
+type = "int"
+default = 1
+help = "Use every Nth test camera."
+
+[params.min_clearance]
+type = "float"
+default = 0.25
+help = "Skip a moved camera closer than this (m) to any map point (it would sit inside a wall or desk)."
+
+[params.min_coverage]
+type = "float"
+default = 0.3
+help = "Skip a moved view where less than this fraction of pixels gets a re-projected photo pixel."
+
+[params.ghost_margin]
+type = "float"
+default = 0.15
+help = "Depth ghost: render depth this many metres (+5 % of the distance) closer than the LiDAR surface."
+
+[params.previews]
+type = "int"
+default = 12
+help = "Save this many render | warped-photo side-by-sides to previews/ (0 = none)."
+
+[params.gap_ratio]
+type = "float"
+default = 1.1
+help = "LiDAR z-buffer: drop a depth more than this factor behind the nearest depth in its gap_window neighbourhood (background, or space behind glass, seen through gaps in the map), then fill the holes. On an indoor capture at 480 px, without it about half the 'ghost' pixels were map gaps, not floaters. 0 = off (scores before 2026-12-11)."
+
+[params.gap_window]
+type = "int"
+default = 7
+help = "gap_ratio: neighbourhood size (px at the score width)."

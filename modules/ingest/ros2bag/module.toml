@@ -1,0 +1,74 @@
+[module]
+id          = "ingest.ros2bag"
+name        = "ROS 2 bag"
+category    = "ingest"
+select      = "one"
+description = "Any rosbag2 (mcap / sqlite3): inventory of sensors, frames from one camera topic, IMU to CSV. No rig-specific logic."
+
+[entries.main]
+run     = "extract.py"
+runtime = "ros"
+inputs  = { bag = "ros2bag" }
+outputs = { images   = { type = "image_set", path = "." }, manifest = { type = "json", path = "bag_manifest.json" } }
+
+[entries.inspect]                  # inventory only: what sensors does this bag have?
+run     = "inspect_bag.py"
+runtime = "ros"
+inputs  = { bag = "ros2bag" }
+outputs = { manifest = { type = "json", path = "bag_manifest.json" } }
+
+[params.camera_topic]
+type = "str"
+default = "auto"
+help = "Image topic. auto = the image-like topic with the most messages (Image, CompressedImage, foxglove CompressedVideo)."
+
+[params.fps]
+type = "float"
+default = 3
+help = "Frames per second kept (time-based). 0 = every frame."
+
+[params.sharp_pick]
+type = "bool"
+default = true
+help = "Within each 1/fps window keep the sharpest frame instead of the first."
+
+[params.start_s]
+type = "float"
+default = 0
+help = "Skip this many seconds from the start of the camera stream."
+
+[params.duration_s]
+type = "float"
+default = 0
+help = "Stop after this many seconds (0 = to the end)."
+
+[params.time_source]
+type    = "enum"
+choices = ["header", "bag"]
+default = "header"
+help    = "Frame time: message header stamp, or bag receive time."
+
+[params.equirect_views]
+type = "int"
+default = 0
+help = "360 cameras: cut each equirectangular frame into N pinhole views around the horizon (0 = off). Writes images/vK/."
+
+[params.view_fov]
+type = "float"
+default = 90
+help = "Horizontal and vertical FOV of each pinhole view (deg)."
+
+[params.view_pitch]
+type = "float"
+default = 0
+help = "Tilt of the pinhole views above the horizon (deg)."
+
+[params.view_size]
+type = "int"
+default = 0
+help = "Pinhole view size in px (0 = equirect width / 4)."
+
+[params.export_imu]
+type = "bool"
+default = true
+help = "Write imu.csv from the first sensor_msgs/Imu topic, if any."

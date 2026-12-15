@@ -1,0 +1,30 @@
+[module]
+id          = "fusion.myrig"          # must match the folder: local/modules/fusion/myrig
+name        = "My rig"
+category    = "fusion"
+select      = "one"
+description = "Template: turns one recording of your sensor rig into a posed COLMAP dataset and a point cloud. Fill in the two functions marked TODO in main.py."
+requires    = []
+
+[entries.main]
+run     = "main.py"
+runtime = "ros"                       # needs rosbag2_py to read the bag; use "gs" if you read something else
+inputs  = { bag = "ros2bag" }
+outputs = { dataset = { type = "colmap_dataset", path = "dataset" }, map = { type = "point_cloud", path = "map.ply" } }
+
+# Everything specific to your rig goes in params, not in the generic modules.
+
+[params.camera_topic]
+type    = "str"
+default = "/camera/image_raw/compressed"
+help    = "Image topic of the camera."
+
+[params.lidar_topic]
+type    = "str"
+default = "/lidar/points"
+help    = "PointCloud2 topic of the LiDAR (empty = no point cloud; map.ply is then left empty)."
+
+[params.frame_step]
+type    = "int"
+default = 5
+help    = "Keep every n-th camera frame."

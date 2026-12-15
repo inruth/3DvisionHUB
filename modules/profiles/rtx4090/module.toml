@@ -1,0 +1,34 @@
+[module]
+id          = "profiles.rtx4090"
+name        = "RTX 4090 (24 GB)"
+category    = "profiles"
+select      = "one"
+description = "24 GB desktop GPU. Images on the GPU, higher training resolution, standard densify schedule."
+
+[gpu]
+match    = "4090"        # substring of the nvidia-smi name, used by --profile auto
+vram_mib = 24564
+arch     = "8.9"
+
+[env]
+TORCH_CUDA_ARCH_LIST = "8.9"
+
+# Per-module param overrides. Only modules whose behaviour depends on the GPU appear here;
+# everything else (COLMAP, cleanup, eval) is the same on every profile.
+[overrides."trainers.inria3dgs"]
+data_device        = "cuda"
+max_width          = 1920      # GoPro 4K at -r 2 (run_3dgs.sh 4090 default); not yet re-tested here
+densify_until_iter = 15000
+
+[overrides."trainers.3dgut"]
+max_width = 1920               # not yet tested on a 4090
+
+[overrides."trainers.gsplat"]
+max_width   = 1920             # not yet tested on a 4090
+data_device = "cuda"
+cap_max     = 3000000
+
+[entries.main]
+run     = "../../platform/cuda13/check.sh"
+runtime = "system"
+outputs = {}

@@ -1,0 +1,34 @@
+[module]
+id          = "profiles.rtx4060"
+name        = "RTX 4060 (8 GB)"
+category    = "profiles"
+select      = "one"
+description = "8 GB laptop GPU. Images stay in host RAM, training resolution capped, earlier densify stop."
+
+[gpu]
+match    = "4060"        # substring of the nvidia-smi name, used by --profile auto
+vram_mib = 8188
+arch     = "8.9"
+
+[env]
+TORCH_CUDA_ARCH_LIST = "8.9"
+
+# Per-module param overrides. Only modules whose behaviour depends on the GPU appear here;
+# everything else (COLMAP, cleanup, eval) is the same on every profile.
+[overrides."trainers.inria3dgs"]
+data_device        = "cpu"     # tested: 1400 x 600 px and 88 x 960 px train sets fit in 8 GB only like this
+max_width          = 960       # tested: GoPro 4K at -r 4 (960 px)
+densify_until_iter = 12000
+
+[overrides."trainers.3dgut"]
+max_width = 960                # tested: 1400 x 600 px pinhole, 700 x 942 px fisheye
+
+[overrides."trainers.gsplat"]
+max_width   = 960              # same images as Inria/3DGUT on this profile
+data_device = "cpu"
+cap_max     = 1000000          # MCMC Gaussian cap; fit lowers it if VRAM is short
+
+[entries.main]
+run     = "../../platform/cuda13/check.sh"
+runtime = "system"
+outputs = {}

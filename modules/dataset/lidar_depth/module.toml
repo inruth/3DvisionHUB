@@ -1,0 +1,27 @@
+[module]
+id          = "dataset.lidar_depth"
+name        = "Depth maps from a point cloud"
+category    = "dataset"
+select      = "many"
+description = "Project a metric point cloud (LiDAR map) into every camera -> depths/ next to images/. Trainers with depth_weight > 0 add a depth loss where a pixel has LiDAR depth."
+
+[entries.main]
+run     = "depth.py"
+runtime = "gs"
+inputs  = { dataset = "colmap_dataset", points = "point_cloud" }
+outputs = { dataset = { type = "colmap_dataset", path = "dataset" } }
+
+[params.downscale]
+type = "int"
+default = 3
+help = "Z-buffer at 1/N of the image size (a LiDAR map is sparser than the pixels: background would show through gaps at full size). Saved at that size; trainers resize with nearest."
+
+[params.occlusion_ratio]
+type = "float"
+default = 1.08
+help = "Drop a depth that is more than this factor behind the nearest depth in its 5x5 neighbourhood (background seen through a gap)."
+
+[params.min_depth]
+type = "float"
+default = 0.3
+help = "Ignore points closer than this (m): the rig and operator."

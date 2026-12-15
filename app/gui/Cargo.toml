@@ -1,0 +1,19 @@
+[package]
+name = "gsp-studio"
+description = "Desktop app: pick modules, configure and start pipeline runs, watch progress and logs"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "gsp-studio"
+path = "src/main.rs"
+
+[dependencies]
+gsp-core.workspace = true
+anyhow.workspace = true
+indexmap.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+# 0.35: newest egui that builds with the installed rustc 1.92 (0.36+ needs 1.95)
+eframe = { version = "0.35", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }

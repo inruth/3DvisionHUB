@@ -1,0 +1,15 @@
+data/in/*
+data/out/*
+!data/in/.gitkeep
+!data/out/.gitkeep
+config/local.toml
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+.envrc
+app/target/
+app/dist/
+
+# your own rigs, pipelines, presets and notes (docs/MODULES.md, "Local overlay")
+local/

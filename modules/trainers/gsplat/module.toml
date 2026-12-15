@@ -1,0 +1,149 @@
+[module]
+id          = "trainers.gsplat"
+name        = "gsplat"
+category    = "trainers"
+select      = "one"
+description = "nerfstudio gsplat (Apache-2.0, pip `gsplat` in the gs runtime). Own compact trainer: masked L1+SSIM, classic densification or (experimental) MCMC with a Gaussian cap, optional antialiasing. Exports Inria-layout splat.ply, so render/eval/cleanup work as for Inria."
+requires    = ["platform", "profiles"]
+
+[entries.main]
+run     = "train.py"
+runtime = "gs"
+fit     = "fit.py"                 # max_width / data_device / cap_max to the memory budget
+retries = 2
+inputs  = { dataset = "colmap_dataset", init = "point_cloud?" }
+outputs = { splat = { type = "splat_ply", path = "splat.ply" }, model = { type = "model_dir", path = "model" } }
+
+[entries.render]
+run     = "render.py"
+runtime = "gs"
+inputs  = { model = "model_dir", cameras = "colmap_dataset" }
+outputs = { renders = { type = "render_set", path = "renders" } }
+
+[params.iterations]
+type = "int"
+default = 30000
+help = "Training iterations."
+
+[params.max_width]
+type = "int"
+default = 1600
+help = "Train (and render) at most this image width (px). 0 = full size. Set by the profile; fit may lower it."
+
+[params.data_device]
+type    = "enum"
+choices = ["cuda", "cpu"]
+default = "cuda"
+help    = "Where the (uint8) training images live. cpu saves VRAM. Set by the profile."
+
+[params.strategy]
+type    = "enum"
+choices = ["default", "mcmc"]
+default = "default"
+help    = "default: classic clone/split/prune densification (like Inria). mcmc (experimental): relocation up to cap_max, bounded VRAM; on a masked indoor capture opacities collapsed to ~0.01 and it diverged (PSNR 19.3)."
+
+[params.cap_max]
+type = "int"
+default = 1000000
+help = "mcmc only: maximum number of Gaussians (VRAM knob; fit lowers it to the budget)."
+
+[params.densify_until_iter]
+type = "int"
+default = 15000
+help = "Stop densification (default) / relocation (mcmc) at this iteration."
+
+[params.grow_grad2d]
+type = "float"
+default = 0.0002
+help = "default strategy: screen-space gradient threshold to grow Gaussians (lower = more)."
+
+[params.antialiased]
+type = "bool"
+default = false
+help = "Mip-Splatting style antialiased rasterization (better when rendering at other resolutions)."
+
+[params.sh_degree]
+type = "int"
+default = 3
+help = "Spherical-harmonics degree (raised by one every 1000 iterations)."
+
+[params.ssim_lambda]
+type = "float"
+default = 0.2
+help = "Loss = (1 - l) * L1 + l * (1 - SSIM), on unmasked pixels."
+
+[params.opacity_reg]
+type = "float"
+default = 0.01
+help = "mcmc: opacity regularisation."
+
+[params.scale_reg]
+type = "float"
+default = 0.01
+help = "mcmc: scale regularisation."
+
+[params.exposure]
+type = "bool"
+default = false
+help = "Per-image exposure compensation: a learned 3x4 colour transform per training image (auto-exposure / white-balance changes), saved as model/exposure.json. Rendering borrows it for other views (render_exposure)."
+
+[params.render_exposure]
+type    = "enum"
+choices = ["borrow", "off"]
+default = "borrow"
+help    = "render, models trained with exposure: borrow = training views keep their own transform, other views interpolate it from the same camera slot at the nearest earlier/later capture moments (indoor capture: held-out PSNR 24.1 -> 27.7 dB); off = identity (the scene's mean colour)."
+
+[params.exposure_moment_regex]
+type    = "str"
+default = '(\d+)'
+help    = "render_exposure = borrow: the first group in the image file name is the capture moment (a number); the rest of the path is the slot (e.g. camera direction v2/)."
+
+[params.depth_weight]
+type = "float"
+default = 0.0
+help = "Depth loss weight (L1 on inverse depth, decays 100x over training) where the dataset has depths/ (dataset.lidar_depth). 0 = off."
+
+[params.pose_opt]
+type = "bool"
+default = false
+help = "Refine camera poses while training: one rigid correction per capture moment (all views of a 360 frame move together). Held-out views keep their poses."
+
+[params.pose_lr]
+type = "float"
+default = 2e-5
+help = "pose_opt: Adam learning rate (metres / radians)."
+
+[params.pose_group_regex]
+type = "str"
+default = '(\d+)'
+help = "pose_opt: images whose file name gives the same first group move together (capture moment). No match = per image."
+
+[params.checkpoint_every]
+type = "int"
+default = 5000
+help = "Save model/ckpt_<it>.pt every N iterations (a VRAM retry continues from the newest). 0 = off. Deleted after success."
+
+[params.start_checkpoint]
+type = "str"
+default = ""
+help = "Continue from this ckpt_*.pt. Set by fit on a VRAM retry; normally empty."
+
+[params.freespace_weight]
+type = "float"
+default = 0.0
+help = "LiDAR free-space penalty: opacity of the Gaussians a view draws whose centre lies in space LiDAR rays passed through (depth ghosts, floaters). Needs depths/ (dataset.lidar_depth); grid from lib/gsp_freespace.py. 0 = off."
+
+[params.freespace_voxel]
+type = "float"
+default = 0.05
+help = "freespace_weight: grid voxel size (m)."
+
+[params.freespace_margin]
+type = "float"
+default = 0.05
+help = "freespace_weight: a ray is free up to this many metres (+3 % of the depth) before the LiDAR surface."
+
+[params.freespace_min_hits]
+type = "int"
+default = 2
+help = "freespace_weight: a voxel is free when at least this many views' rays passed through it (and none ended in or next to it)."

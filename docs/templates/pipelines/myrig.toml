@@ -1,0 +1,53 @@
+# Template pipeline for your own rig: fusion.myrig -> hold-out split -> splat -> render -> eval.
+# Copy to local/pipelines/myrig.toml, then:
+#   bin/gsp pipeline local/pipelines/myrig.toml --input bag=data/in/<your bag> [--enable depth]
+name        = "My rig"
+description = "Posed images and a point cloud from fusion.myrig, one trainer, masked eval."
+
+[menu]                   # GSP Studio New run: From -> To -> Setup
+from  = "LiDAR + IMU + camera bag"
+to    = "Splat"
+setup = "My rig"
+help  = "poses and map from fusion.myrig"
+order = 2
+
+[inputs]
+bag = { type = "ros2bag", help = "one recording of the rig" }
+
+[select]
+platform = "cuda13"
+profiles = "auto"
+trainers = "inria3dgs"
+fusion   = "myrig"
+
+[[node]]
+id     = "rig"
+slot   = "fusion"
+inputs = { bag = "$bag" }
+
+[[node]]
+id     = "split"
+module = "dataset.holdout_split"
+inputs = { dataset = "rig.dataset" }
+
+[[node]]
+id       = "depth"
+module   = "dataset.lidar_depth"
+optional = true
+inputs   = { dataset = "split.train", points = "rig.map" }
+
+[[node]]
+id     = "train"
+slot   = "trainers"
+inputs = { dataset = ["depth.dataset", "split.train"], init = "rig.map" }
+
+[[node]]
+id     = "render"
+slot   = "trainers"
+entry  = "render"
+inputs = { model = "train.model", cameras = "split.test" }
+
+[[node]]
+id     = "eval"
+module = "eval.masked_metrics"
+inputs = { renders = "render.renders", test = "split.test" }

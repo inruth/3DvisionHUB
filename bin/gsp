@@ -1,0 +1,780 @@
+#!/usr/bin/env python3
+"""gsp - reference runner for the module tree (stand-in until the Rust app exists).
+
+It does exactly what the app will do: read module.toml manifests, resolve the selected
+platform + profile, merge params, export GSP_* variables and run the entry script.
+See docs/MODULES.md for the contract.
+
+  bin/gsp list
+  bin/gsp show trainers.inria3dgs [--profile rtx4060]
+  bin/gsp run  ingest.video --in video=data/in/clip.mp4 --out data/out/test/frames --set fps=2
+  bin/gsp run  trainers.3dgut:render --in model=... --in cameras=... --out ...
+  bin/gsp pipeline pipelines/video_to_splat.toml --input video=data/in/clip.mp4 \
+          --profile rtx4060 --select trainers=3dgut [--preset gopro-wide] [--name myrun] [--from train] [--dry-run]
+
+  bin/gsp status [data/out/<run>]     # state of a run (default: newest)
+
+Param precedence: module default < profile override < pipeline node < preset < --set.
+
+While running, each entry gets GSP_OUT/<entry>.status.json; a pipeline run gets
+data/out/<run>/run.json (exact settings, git commit, node states). Ctrl+C / SIGTERM stops the
+running entry's whole process group (SIGTERM, then SIGKILL after its stop_grace).
+Exit codes: 0 ok, 1 entry failed, 2 configuration error, 130 cancelled.
+
+--platform / --profile default to the pipeline's [select] table, then to: cuda13 / auto
+(auto = the profile whose [gpu] match string is in nvidia-smi's GPU name).
+"""
+import argparse, datetime, hashlib, json, os, re, shlex, signal, socket, subprocess, sys, threading, time, tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'lib'))
+import gsp_machine  # noqa: E402
+MODULES = ROOT / 'modules'
+# local/ (git-ignored) mirrors modules/ and pipelines/ for your own rigs and setups (docs/MODULES.md, "Local overlay")
+LOCAL = ROOT / 'local'
+
+
+def die(msg):
+    print(f'gsp: {msg}', file=sys.stderr)
+    sys.exit(2)
+
+
+class EntryStopped(Exception):
+    """An entry ended without success; .state is 'failed' or 'cancelled'."""
+
+    def __init__(self, state, msg):
+        super().__init__(msg)
+        self.state = state
+
+
+def now_iso():
+    return datetime.datetime.now().astimezone().isoformat(timespec='seconds')
+
+
+def write_json(path, data):
+    tmp = path.with_name(path.name + '.tmp')
+    tmp.write_text(json.dumps(data, indent=1, default=str) + '\n')
+    os.replace(tmp, path)      # atomic: a reader never sees half a file
+
+
+# ---- cancellation: one entry process group runs at a time
+RUNNING = {'proc': None, 'grace': 15, 'cancel': False, 'active': False}
+
+
+def on_signal(signum, _frame):
+    RUNNING['cancel'] = True
+    if not RUNNING['active']:          # still planning, nothing to clean up
+        sys.exit(130)
+    p = RUNNING['proc']
+    if p is None or p.poll() is not None:
+        return                          # between entries: the next one will not start
+    print(f'\ngsp: {signal.Signals(signum).name}, stopping entry (SIGKILL in {RUNNING["grace"]} s)', file=sys.stderr)
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+
+    def kill():
+        if p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    threading.Timer(RUNNING['grace'], kill).start()
+
+
+ANSI = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
+
+
+class Status:
+    """GSP_OUT/<entry>.status.json, rewritten on every change (progress at most every 0.5 s)."""
+
+    def __init__(self, path, **fields):
+        self.path, self.last = path, 0.0
+        self.d = {'schema': 1, 'state': 'running', 'stage': None, 'progress': None, 'metrics': {}, **fields}
+        self.write()
+
+    def write(self):
+        write_json(self.path, self.d)
+        self.last = time.monotonic()
+
+    def update(self, throttle=False, **kw):
+        self.d.update(kw)
+        if not throttle or time.monotonic() - self.last > 0.5:
+            self.write()
+
+    def feed(self, line, patterns):
+        """Parse one output line: `@gsp ...` protocol lines, then the entry's progress regexes."""
+        s = ANSI.sub('', line).strip()
+        if s.startswith('@gsp '):
+            kind, _, rest = s[5:].partition(' ')
+            if kind == 'stage':
+                self.update(stage=rest or None, progress=None)
+            elif kind == 'progress':
+                f = rest.split(None, 2)
+                try:
+                    done, total = float(f[0]), float(f[1])
+                except (IndexError, ValueError):
+                    return
+                self.set_progress(done, total, f[2] if len(f) > 2 else None)
+            elif kind == 'metric':
+                k, _, v = rest.partition(' ')
+                try:
+                    v = float(v) if '.' in v or 'e' in v.lower() else int(v)
+                except ValueError:
+                    pass
+                self.d['metrics'][k] = v
+                self.write()
+            return
+        for pat in patterns:
+            m = pat['re'].search(s)
+            if m:
+                if pat.get('stage') and pat['stage'] != self.d['stage']:
+                    self.update(stage=pat['stage'])
+                self.set_progress(float(m['done']), float(m['total']), None)
+                return
+
+    def set_progress(self, done, total, label):
+        num = lambda x: int(x) if x == int(x) else x
+        frac = round(min(max(done / total, 0.0), 1.0), 4) if total > 0 else None
+        self.update(throttle=done < total, progress={'done': num(done), 'total': num(total),
+                                                      'fraction': frac, 'label': label})
+
+
+def expand(s, env):
+    if not isinstance(s, str):
+        return s
+    s = re.sub(r'\$\{(\w+)\}', lambda m: env.get(m.group(1), ''), s)
+    return os.path.expanduser(s)
+
+
+def load_toml(p):
+    try:
+        with open(p, 'rb') as f:
+            return tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        die(f'{p}: {e}')
+
+
+def all_modules():
+    mods = {}
+    for mt in sorted(MODULES.glob('*/*/module.toml')) + sorted((LOCAL / 'modules').glob('*/*/module.toml')):
+        m = load_toml(mt)
+        mid = m['module']['id']
+        if mid != f'{mt.parent.parent.name}.{mt.parent.name}':
+            die(f'{mt}: id {mid!r} must be <category>.<folder>')
+        if mid in mods:
+            die(f'{mt}: module {mid!r} already defined in {mods[mid]["_dir"]}')
+        m['_dir'] = mt.parent
+        mods[mid] = m
+    return mods
+
+
+def module(mods, ident, category=None):
+    """Accept 'trainers.3dgut' or, with a category, just '3dgut'."""
+    if ident in mods:
+        return mods[ident]
+    if category and f'{category}.{ident}' in mods:
+        return mods[f'{category}.{ident}']
+    die(f'unknown module {ident!r}' + (f' in {category}/' if category else ''))
+
+
+def gpu_name():
+    try:
+        return subprocess.run(['nvidia-smi', '--query-gpu=name', '--format=csv,noheader'],
+                              capture_output=True, text=True, check=True).stdout.splitlines()[0]
+    except Exception:
+        return ''
+
+
+def pick_profile(mods, want):
+    if want != 'auto':
+        return module(mods, want, 'profiles')
+    name = gpu_name()
+    for mid, m in mods.items():
+        match = m.get('gpu', {}).get('match')
+        if mid.startswith('profiles.') and match and match in name:
+            print(f'gsp: GPU "{name}" -> {mid}')
+            return m
+    die(f'no profile matches GPU "{name}"; pass --profile')
+
+
+class Context:
+    """Selected platform + profile, merged env and runtimes."""
+
+    def __init__(self, mods, platform, profile):
+        self.mods = mods
+        self.platform = module(mods, platform, 'platform')
+        # only the selected profile's manifest is read beyond its [gpu].match (auto-detect)
+        self.profile = pick_profile(mods, profile)
+        local = load_toml(ROOT / 'config/local.toml') if (ROOT / 'config/local.toml').exists() else {}
+        env = dict(os.environ)
+        for table in (self.platform.get('env', {}), self.profile.get('env', {}), local.get('env', {})):
+            for k, v in table.items():
+                env[k] = expand(str(v), env)
+        self.env = env
+        rts = {}
+        for src in (load_toml(ROOT / 'config/runtimes.toml'), self.platform, local):
+            for k, v in src.get('runtimes', {}).items():
+                rts.setdefault(k, {}).update(v)
+        self.runtimes = {k: {kk: ([expand(x, env) for x in vv] if isinstance(vv, list) else expand(vv, env))
+                             for kk, vv in v.items()} for k, v in rts.items()}
+
+    preset = {}
+
+    def params(self, mod, node_params=None, cli=None):
+        mid = mod['module']['id']
+        out = {k: v.get('default') for k, v in mod.get('params', {}).items()}
+        node_params = node_params or {}
+        # node params: plain keys apply to whatever module fills the node; a table keyed by module id
+        # applies only when that module is selected (e.g. Inria-only params on a trainer slot)
+        node_layer = {k: v for k, v in node_params.items() if not isinstance(v, dict)}
+        node_layer.update(node_params.get(mid, {}))
+        layers = [self.profile.get('overrides', {}).get(mid, {}), node_layer,
+                  self.preset.get('params', {}).get(mid, {}), cli or {}]
+        for layer in layers:
+            for k, v in layer.items():
+                if k not in out:
+                    die(f'{mid}: unknown param {k!r}')
+                out[k] = coerce(mod['params'][k], v)
+        return out
+
+
+def coerce(spec, v):
+    t = spec.get('type', 'str')
+    if not isinstance(v, str):
+        return v
+    if t == 'int':
+        return int(v)
+    if t == 'float':
+        return float(v)
+    if t == 'bool':
+        return v.lower() in ('1', 'true', 'yes', 'on')
+    if t == 'list':
+        return v.replace(',', ' ').split()
+    if t == 'enum' and v not in spec.get('choices', []):
+        die(f'{v!r} not in {spec["choices"]}')
+    return v
+
+
+def fmt(v):
+    if isinstance(v, bool):
+        return '1' if v else '0'
+    if isinstance(v, list):
+        return ' '.join(str(x) for x in v)
+    return '' if v is None else str(v)
+
+
+def prepare_entry(ctx, mod, entry_name, inputs, out_dir, params, node=None):
+    """Validate and build everything needed to run one entry. No side effects."""
+    mid = mod['module']['id']
+    entry = mod.get('entries', {}).get(entry_name) or die(f'{mid} has no entry {entry_name!r}')
+    for req in mod['module'].get('requires', []):
+        if req not in ('platform', 'profiles'):
+            die(f'{mid}: unsupported requirement {req!r}')
+    for name, typ in entry.get('inputs', {}).items():
+        if not typ.endswith('?') and name not in inputs:
+            die(f'{mid}:{entry_name} needs input {name!r} ({typ})')
+    for name in inputs:
+        if name not in entry.get('inputs', {}):
+            die(f'{mid}:{entry_name} has no input {name!r}')
+    env = dict(ctx.env)
+    env.update(GSP_ROOT=str(ROOT), GSP_MODULE_DIR=str(mod['_dir']), GSP_OUT=str(out_dir),
+               GSP_VENDOR=str(ROOT / 'vendor'), GSP_PLATFORM=ctx.platform['module']['id'],
+               GSP_PROFILE=ctx.profile['module']['id'], GSP_NODE=node or '', PYTHONUNBUFFERED='1')
+    env['PYTHONPATH'] = os.pathsep.join(x for x in (str(ROOT / 'lib'), env.get('PYTHONPATH')) if x)
+    for k, rt in ctx.runtimes.items():
+        env[f'GSP_PY_{k.upper()}'] = rt['python']
+    inputs = {k: str(Path(v).resolve()) for k, v in inputs.items()}
+    for k, v in inputs.items():
+        env[f'GSP_IN_{k.upper()}'] = v
+    for k, v in params.items():
+        env[f'GSP_P_{k.upper()}'] = fmt(v)
+    script = mod['_dir'] / entry['run']
+    if not script.exists():
+        die(f'{mid}:{entry_name}: {script} not found')
+    rt = ctx.runtimes.get(entry.get('runtime', 'system')) or die(f'{mid}: unknown runtime {entry.get("runtime")!r}')
+    pre = ''.join(f'source {shlex.quote(s)}; ' for s in rt.get('source', []))
+    if rt.get('activate'):
+        pre += f'source {shlex.quote(rt["activate"])}; '
+    run_of = lambda p: f'exec {shlex.quote(rt["python"])} -u' if p.suffix == '.py' else 'exec bash'
+    run = run_of(script)
+    fit_cmd = None
+    if entry.get('fit'):
+        fp = mod['_dir'] / entry['fit']
+        if not fp.exists():
+            die(f'{mid}:{entry_name}: fit script {fp} not found')
+        fit_cmd = f'{pre}{run_of(fp)} {shlex.quote(str(fp))}'
+    patterns = []
+    for pat in entry.get('progress', []):
+        try:
+            rx = re.compile(pat['regex'])
+        except re.error as e:
+            die(f'{mid}:{entry_name}: bad progress regex {pat["regex"]!r}: {e}')
+        if not {'done', 'total'} <= set(rx.groupindex):
+            die(f'{mid}:{entry_name}: progress regex needs (?P<done>..) and (?P<total>..) groups')
+        patterns.append({**pat, 're': rx})
+    return {'mid': mid, 'name': entry_name, 'entry': entry, 'env': env, 'out': out_dir, 'node': node,
+            'inputs': inputs, 'params': params, 'patterns': patterns,
+            'cmd': f'{pre}{run} {shlex.quote(str(script))}', 'fit_cmd': fit_cmd}
+
+
+def execute(job, dry=False):
+    mid, name, out_dir, entry = job['mid'], job['name'], job['out'], job['entry']
+    print(f'\n=== {mid}:{name} -> {out_dir}')
+    for k in sorted(job['env']):
+        if k.startswith(('GSP_IN_', 'GSP_P_')):
+            print(f'    {k}={job["env"][k]}')
+    if dry:
+        return
+    if RUNNING['cancel']:
+        raise EntryStopped('cancelled', f'{mid}:{name} not started (cancelled)')
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log = out_dir / f'{name}.log'
+    st = Status(out_dir / f'{name}.status.json', module=mid, entry=name, node=job['node'],
+                pid=None, host=socket.gethostname(), started=now_iso(), finished=None, seconds=None,
+                exit_code=None, error=None, log=log.name,
+                outputs={k: o['path'] for k, o in entry.get('outputs', {}).items()})
+    t0 = time.monotonic()
+    RUNNING['grace'] = entry.get('stop_grace', 15)
+    fitted = bool(job.get('fit_cmd'))
+    machine = gsp_machine.Machine() if fitted else None
+    max_attempts = 1 + (int(entry.get('retries', 2)) if fitted else 0)
+    env, attempts, reason, peak = dict(job['env']), [], '', [0, 0]
+    with open(log, 'w') as lf:
+        for attempt in range(1, max_attempts + 1):
+            changes, mem = {}, {}
+            if fitted:
+                bram, bvram = machine.budget()
+                env.update(GSP_MEM_RAM_MB=str(bram), GSP_MEM_VRAM_MB=str(bvram), GSP_MEM_HEADROOM_RAM=f'{machine.ram:.0f}',
+                           GSP_MEM_HEADROOM_VRAM=f'{machine.vram:.0f}', GSP_ATTEMPT=str(attempt), GSP_RETRY_REASON=reason)
+                mem.update(budget_ram_mb=bram, budget_vram_mb=bvram)
+                st.update(stage='fit')
+                f = subprocess.run(['bash', '-c', job['fit_cmd']], env=env, cwd=out_dir, capture_output=True, text=True,
+                                   stdin=subprocess.DEVNULL)
+                lf.write(f'--- gsp fit (attempt {attempt}{", after " + reason + " ran out" if reason else ""}): '
+                         f'budget RAM {bram} MiB, VRAM {bvram} MiB\n')
+                for line in (f.stdout + f.stderr).splitlines():
+                    lf.write(line + '\n'); print(line)
+                    l = ANSI.sub('', line).strip()
+                    if l.startswith('@gsp set '):
+                        k, _, v = l[9:].strip().partition(' ')
+                        key, v = f'GSP_P_{k.upper()}', v.strip()
+                        if v and env.get(key, '') != v:
+                            changes[k] = f'{env.get(key, "")}→{v}'
+                            env[key] = v
+                    elif l.startswith('@gsp need '):
+                        res, _, mb = l[10:].strip().partition(' ')
+                        try:
+                            mem[f'need_{res}_mb'] = int(mb)
+                        except ValueError:
+                            pass
+                if f.returncode != 0:
+                    last = (f.stdout + f.stderr).strip().splitlines()[-1:] or ['']
+                    st.update(state='failed', error=f'fit: {last[0]}')
+                    raise EntryStopped('failed', f'{mid}:{name}: fit failed: {last[0]}')
+                if changes:
+                    msg = 'gsp: fit set ' + ', '.join(f'{k} {v}' for k, v in changes.items())
+                    lf.write(msg + '\n'); print(msg)
+            st.update(stage=None, progress=None, memory=mem)
+            since = int(time.time()) - 1
+            lf.flush()
+            # own session = own process group, so stopping reaches every child (colmap, torch workers, ...)
+            p = subprocess.Popen(['bash', '-c', job['cmd']], env=env, cwd=out_dir, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True, bufsize=1, errors='replace',
+                                 start_new_session=True)
+            RUNNING['proc'] = p
+            st.update(pid=p.pid)
+            apeak = [0, 0]
+            stop = threading.Event()
+
+            def sample(pid=p.pid, apeak=apeak):
+                has_gpu = os.path.exists('/dev/nvidiactl')
+                while not stop.wait(2.0):
+                    ram, pids = gsp_machine.group_mem(pid)
+                    apeak[0] = max(apeak[0], ram)
+                    if has_gpu and pids:
+                        apeak[1] = max(apeak[1], gsp_machine.pids_vram(pids))
+            sampler = threading.Thread(target=sample, daemon=True)
+            sampler.start()
+            try:
+                for line in p.stdout:      # text mode splits on \r too, so tqdm bars arrive as lines
+                    sys.stdout.write(line); lf.write(line)
+                    st.feed(line, job['patterns'])
+                rc = p.wait()
+            finally:
+                RUNNING['proc'] = None
+                stop.set()
+            peak = [max(peak[0], apeak[0]), max(peak[1], apeak[1])]
+            mem.update(peak_ram_mb=apeak[0], peak_vram_mb=apeak[1])
+            rec = {'attempt': attempt, 'exit_code': rc, 'set': changes, 'memory': mem}
+            if RUNNING['cancel'] or rc == 0:
+                attempts.append(rec)
+                break
+            lf.flush()
+            oom = gsp_machine.classify_failure(log.read_text(errors='replace')[-20000:], rc, since) if fitted else None
+            rec['out_of'] = oom
+            attempts.append(rec)
+            st.update(attempts=attempts)
+            if oom:
+                machine.learn_fail(oom)
+            if oom and attempt < max_attempts:
+                msg = (f'gsp: {mid}:{name} ran out of {oom.upper()} (exit {rc}); headroom now RAM {machine.ram:.0f}% / '
+                       f'VRAM {machine.vram:.0f}%, retrying (attempt {attempt + 1}/{max_attempts})')
+                lf.write(f'\n{msg}\n\n'); print(f'\n{msg}', file=sys.stderr)
+                reason = oom
+                continue
+            break
+    done = dict(finished=now_iso(), seconds=round(time.monotonic() - t0, 1), exit_code=rc, attempts=attempts)
+    if peak[0]:
+        st.d['metrics']['peak_ram_mb'] = peak[0]
+    if peak[1]:
+        st.d['metrics']['peak_vram_mb'] = peak[1]
+    if len(attempts) > 1:
+        st.d['metrics']['attempts'] = len(attempts)
+    sets = [f'{k} {v}' for a in attempts for k, v in a['set'].items()]
+    if sets:
+        st.d['metrics']['fit'] = ', '.join(sets)
+    if RUNNING['cancel']:
+        st.update(state='cancelled', error='stopped by user', **done)
+        raise EntryStopped('cancelled', f'{mid}:{name} cancelled, log: {log}')
+    if rc != 0:
+        oom = attempts[-1].get('out_of')
+        err = f'exit {rc} (out of {oom.upper()}, after {len(attempts)} attempt(s))' if oom else f'exit {rc}'
+        st.update(state='failed', error=err, **done)
+        raise EntryStopped('failed', f'{mid}:{name} failed: {err}, log: {log}')
+    for oname, o in entry.get('outputs', {}).items():
+        if not o.get('optional') and not (out_dir / o['path']).exists():
+            st.update(state='failed', error=f'missing output {oname!r} ({o["path"]})', **done)
+            raise EntryStopped('failed', f'{mid}:{name} did not write output {oname!r} ({o["path"]})')
+    if st.d['progress'] and st.d['progress']['total']:
+        st.d['progress'].update(done=st.d['progress']['total'], fraction=1.0)
+    if machine:
+        machine.learn_ok()
+    st.update(state='ok', **done)
+
+
+def git_info():
+    def g(*a):
+        return subprocess.run(['git', '-C', str(ROOT), *a], capture_output=True, text=True).stdout.strip()
+    return {'commit': g('rev-parse', 'HEAD') or None, 'branch': g('rev-parse', '--abbrev-ref', 'HEAD') or None,
+            'dirty': bool(g('status', '--porcelain', '--untracked-files=no'))}
+
+
+def load_preset(ctx, name):
+    if name:
+        dirs = (ROOT / 'pipelines/presets', LOCAL / 'pipelines/presets')
+        f = next((d / f'{name}.toml' for d in dirs if (d / f'{name}.toml').exists()), None)
+        if not f:
+            die(f'no preset {name!r}: ' + ' '.join(sorted(p.stem for d in dirs for p in d.glob('*.toml'))))
+        ctx.preset = load_toml(f)
+
+
+VIDEO_EXT = {'.mp4', '.mov', '.mkv', '.avi', '.m4v', '.webm', '.mts', '.insv', '.360'}
+IMAGE_EXT = {'.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.webp'}
+
+
+def check_kind(kind, path):
+    """Cheap shape check of an external input against its data type (docs/MODULES.md).
+    Returns None if it looks right, else what was expected. Unknown types only need to exist."""
+    p = Path(os.path.expanduser(path))
+    if not p.exists():
+        return 'not found'
+    def head(n):
+        try:
+            with open(p, 'rb') as f:
+                return f.read(n)
+        except OSError:
+            return b''
+    sfx = p.suffix.lower()
+    if kind == 'ros2bag':
+        if p.is_dir() and ((p / 'metadata.yaml').exists() or any(f.suffix in ('.mcap', '.db3') for f in p.iterdir())):
+            return None
+        return 'not a ros2bag (expected a rosbag2 folder with metadata.yaml or .mcap/.db3)'
+    if kind == 'video':
+        return None if p.is_file() and sfx in VIDEO_EXT else 'not a video (expected one video file, e.g. .mp4)'
+    if kind in ('point_cloud', 'splat_ply'):
+        return None if p.is_file() and head(3) == b'ply' else 'not a .ply file'
+    if kind == 'tum_trajectory':
+        if p.is_file() and sfx not in VIDEO_EXT | IMAGE_EXT | {'.ply'}:
+            for line in head(1 << 16).decode('utf-8', 'replace').splitlines():
+                t = line.split()
+                if not t or t[0].startswith('#'):
+                    continue
+                try:
+                    if len(t) == 8 and all(float(x) == float(x) for x in t):
+                        return None
+                except ValueError:
+                    pass
+                break
+        return 'not a TUM trajectory (expected text lines "t x y z qx qy qz qw")'
+    if kind == 'colmap_dataset':
+        sp = p / 'sparse' / '0'
+        if (p / 'images').is_dir() and any((sp / f'cameras.{e}').exists() for e in ('bin', 'txt')):
+            return None
+        return 'not a colmap_dataset (expected images/ and sparse/0/cameras.bin|txt)'
+    if kind == 'image_set':
+        return None if (p / 'images').is_dir() else 'not an image_set (expected a folder with images/)'
+    if kind == 'image':
+        return None if p.is_file() and sfx in IMAGE_EXT else 'not an image file'
+    if kind == 'json':
+        return None if p.is_file() else 'not a file'
+    return None
+
+
+def kv(pairs):
+    out = {}
+    for p in pairs or []:
+        k, _, v = p.partition('=')
+        if not _:
+            die(f'expected key=value, got {p!r}')
+        out[k] = v
+    return out
+
+
+def cmd_list(a):
+    mods = all_modules()
+    cat = None
+    for mid, m in mods.items():
+        c = m['module']['category']
+        if c != cat:
+            cat = c
+            print(f'\n{c}/  (select {m["module"].get("select", "one")})')
+        print(f'  {mid:<36} {m["module"]["name"]}  [{", ".join(m.get("entries", {}))}]')
+
+
+def cmd_show(a):
+    mods = all_modules()
+    ctx = Context(mods, a.platform, a.profile)
+    m = module(mods, a.module)
+    print(f'{m["module"]["id"]}  ({m["_dir"].relative_to(ROOT)})\n  {m["module"].get("description", "")}')
+    for en, e in m.get('entries', {}).items():
+        print(f'  entry {en}: {e["run"]} [{e.get("runtime", "system")}]  in {e.get("inputs", {})}  '
+              f'out { {k: v["type"] for k, v in e.get("outputs", {}).items()} }')
+    print(f'  params with profile {ctx.profile["module"]["id"]}:')
+    for k, v in ctx.params(m).items():
+        print(f'    {k:<24} = {v!r:<14} {m["params"][k].get("help", "")}')
+
+
+def cmd_run(a):
+    mods = all_modules()
+    ctx = Context(mods, a.platform, a.profile)
+    load_preset(ctx, a.preset)
+    mid, _, entry = a.module.partition(':')
+    m = module(mods, mid)
+    job = prepare_entry(ctx, m, entry or 'main', kv(a.inp), Path(a.out).resolve(), ctx.params(m, cli=kv(a.set)))
+    job['env']['GSP_PINNED'] = ' '.join(kv(a.set))            # user-set params: fit leaves them
+    RUNNING['active'] = True
+    try:
+        execute(job, a.dry_run)
+    except EntryStopped as e:
+        print(f'gsp: {e}', file=sys.stderr)
+        sys.exit(130 if e.state == 'cancelled' else 1)
+
+
+def cmd_pipeline(a):
+    mods = all_modules()
+    pl = load_toml(a.pipeline)
+    sel = {**pl.get('select', {}), **kv(a.select)}
+    if a.platform:
+        sel['platform'] = a.platform
+    if a.profile:
+        sel['profiles'] = a.profile
+    ctx = Context(mods, sel.get('platform', 'cuda13'), sel.get('profiles', 'auto'))
+    load_preset(ctx, a.preset)
+    ext = kv(a.input)
+    for name, spec in pl.get('inputs', {}).items():
+        if name not in ext and not spec.get('optional'):
+            die(f'pipeline needs --input {name}=<{spec.get("type")}>  ({spec.get("help", "")})')
+    for name, path in ext.items():
+        spec = pl.get('inputs', {}).get(name)
+        if spec and (why := check_kind(spec.get('type', '').rstrip('?'), path)):
+            die(f'input {name}: {path}: {why}')
+    name = a.name or f'{Path(a.pipeline).stem}_{datetime.datetime.now():%Y%m%d_%H%M%S}'
+    run_dir = ROOT / 'data/out' / name
+    nodes = pl.get('node', [])
+    ids = [n['id'] for n in nodes]
+    if a.from_node and a.from_node not in ids:
+        die(f'no node {a.from_node!r}')
+    # 1) plan: resolve module, inputs and params of every node before anything runs, so a typo in
+    #    the last node fails now and not after hours of training
+    skipping = bool(a.from_node)
+    outputs, plan = {}, []
+    for n in nodes:
+        if 'slot' in n:
+            if n['slot'] not in sel:
+                die(f'node {n["id"]}: choose a module for slot {n["slot"]!r} (--select {n["slot"]}=<name>)')
+            m = module(mods, sel[n['slot']], n['slot'])
+        else:
+            m = module(mods, n['module'])
+        entry = n.get('entry', 'main')
+        if entry not in m.get('entries', {}):
+            die(f'node {n["id"]}: {m["module"]["id"]} has no entry {entry!r}')
+        out_dir = run_dir / n['id']
+        rec = {'id': n['id'], 'module': m['module']['id'], 'entry': entry, 'out': n['id'],
+               'status': f'{n["id"]}/{entry}.status.json'}
+        if n.get('optional') and n['id'] not in a.enable and not n.get('enabled', False):
+            plan.append((rec | {'state': 'disabled'}, None))
+            continue
+        # outputs of every enabled node, also those skipped by --from (their files are reused)
+        for oname, o in m['entries'][entry].get('outputs', {}).items():
+            outputs[f'{n["id"]}.{oname}'] = out_dir / o['path']
+        if skipping and n['id'] != a.from_node:
+            plan.append((rec | {'state': 'reused'}, None))
+            continue
+        skipping = False
+        inputs = {}
+        for k, refs in n.get('inputs', {}).items():
+            # a list means "first one available", e.g. ["split.train", "sfm.dataset"]
+            for ref in (refs if isinstance(refs, list) else [refs]):
+                if ref.startswith('$'):
+                    if ref[1:] in ext:
+                        inputs[k] = ext[ref[1:]]; break
+                elif ref in outputs:
+                    inputs[k] = outputs[ref]; break
+                elif '.' in ref and ref.split('.')[0] in ids:
+                    continue      # output of an optional node that is not enabled
+                else:
+                    inputs[k] = expand(ref, ctx.env); break
+        params = ctx.params(m, n.get('params'), kv(a.set_for(n['id'])))
+        job = prepare_entry(ctx, m, entry, inputs, out_dir, params, node=n['id'])
+        job['env']['GSP_PINNED'] = ' '.join(kv(a.set_for(n['id'])))   # user-set params: fit leaves them
+        plan.append((rec | {'state': 'pending', 'inputs': job['inputs'], 'params': params}, job))
+
+    if a.dry_run:
+        for rec, job in plan:
+            if job:
+                execute(job, dry=True)
+            else:
+                print(f'--- {rec["id"]}: {rec["state"]}')
+        return
+
+    # 2) run record: everything needed to repeat this run
+    run_dir.mkdir(parents=True, exist_ok=True)
+    rj = run_dir / 'run.json'
+    if rj.exists():          # e.g. a --from rerun: keep the previous record
+        old = json.loads(rj.read_text())
+        os.replace(rj, run_dir / f'run.{re.sub(r"[^0-9]", "", old.get("started", ""))[:14] or "prev"}.json')
+    ptext = Path(a.pipeline).read_bytes()
+    (run_dir / 'pipeline.toml').write_bytes(ptext)
+    record = {
+        'schema': 1, 'name': name, 'state': 'running', 'started': now_iso(), 'finished': None,
+        'host': socket.gethostname(), 'gpu': gpu_name() or None, 'pid': os.getpid(),
+        'command': ['bin/gsp', *sys.argv[1:]],
+        'pipeline': {'path': str(Path(a.pipeline).resolve().relative_to(ROOT)) if Path(a.pipeline).resolve().is_relative_to(ROOT) else str(Path(a.pipeline).resolve()),
+                     'sha256': hashlib.sha256(ptext).hexdigest(), 'copy': 'pipeline.toml'},
+        'git': git_info(),
+        'platform': ctx.platform['module']['id'], 'profile': ctx.profile['module']['id'],
+        'select': sel, 'preset': a.preset, 'enable': a.enable, 'from': a.from_node,
+        'inputs': {k: str(Path(v).resolve()) for k, v in ext.items()}, 'set': a.set or [],
+        'nodes': [rec for rec, _ in plan],
+    }
+    write_json(rj, record)
+
+    # 3) execute
+    RUNNING['active'] = True
+    final, msg = 'ok', None
+    for rec, job in plan:
+        if job is None:
+            print(f'--- {rec["id"]}: {rec["state"]}')
+            continue
+        rec['state'] = 'running'; write_json(rj, record)
+        try:
+            execute(job)
+            rec['state'] = 'ok'
+        except EntryStopped as e:
+            rec['state'] = final = e.state
+            msg = str(e)
+            for r2, j2 in plan:
+                if j2 is not None and r2['state'] == 'pending':
+                    r2['state'] = 'not_run'
+            break
+        finally:
+            write_json(rj, record)
+    record.update(state=final, finished=now_iso())
+    write_json(rj, record)
+    if final != 'ok':
+        print(f'gsp: {msg}\ngsp: run {final} -> {run_dir}', file=sys.stderr)
+        sys.exit(130 if final == 'cancelled' else 1)
+    print(f'\ngsp: done -> {run_dir}')
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def cmd_status(a):
+    if a.run:
+        run_dir = Path(a.run)
+    else:
+        runs = sorted((ROOT / 'data/out').glob('*/run.json'), key=lambda p: p.stat().st_mtime)
+        run_dir = runs[-1].parent if runs else die('no runs with run.json in data/out')
+    rj = run_dir / 'run.json'
+    rec = json.loads(rj.read_text()) if rj.exists() else die(f'{rj} not found')
+    state = rec['state']
+    if state == 'running' and rec.get('host') == socket.gethostname() and not pid_alive(rec['pid']):
+        state = 'interrupted'      # runner died without finishing the record
+    print(f'{rec["name"]}: {state}   started {rec["started"]}  finished {rec.get("finished") or "-"}')
+    print(f'  {rec["platform"]} / {rec["profile"]}  select {rec["select"]}  git {str(rec["git"]["commit"])[:8]}'
+          f'{" (dirty)" if rec["git"]["dirty"] else ""}')
+    for n in rec['nodes']:
+        line = f'  {n["id"]:<12} {n["module"] + ":" + n["entry"]:<40} {n["state"]:<10}'
+        sp = run_dir / n['status']
+        if sp.exists() and n['state'] not in ('disabled',):
+            st = json.loads(sp.read_text())
+            if st.get('seconds') is not None:
+                line += f' {st["seconds"]:>8.1f} s'
+            pr = st.get('progress')
+            if n['state'] == 'running' and pr:
+                line += f'  {st.get("stage") or ""} {pr["done"]}/{pr["total"]}' + (f' ({pr["fraction"]:.0%})' if pr.get('fraction') is not None else '')
+            if st.get('metrics'):
+                line += '  ' + ' '.join(f'{k}={v}' for k, v in st['metrics'].items())
+            if st.get('error'):
+                line += f'  [{st["error"]}]'
+        print(line)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    s = sub.add_parser('list'); s.set_defaults(fn=cmd_list)
+    for name, fn in (('show', cmd_show), ('run', cmd_run)):
+        s = sub.add_parser(name); s.set_defaults(fn=fn)
+        s.add_argument('module')
+        s.add_argument('--platform', default='cuda13'); s.add_argument('--profile', default='auto')
+        if name == 'run':
+            s.add_argument('--in', dest='inp', action='append', metavar='NAME=PATH')
+            s.add_argument('--out', required=True)
+            s.add_argument('--set', action='append', metavar='PARAM=VALUE')
+            s.add_argument('--dry-run', action='store_true')
+            s.add_argument('--preset', help='pipelines/presets/<name>.toml')
+    s = sub.add_parser('status'); s.set_defaults(fn=cmd_status)
+    s.add_argument('run', nargs='?', help='data/out/<run> (default: newest run)')
+    s = sub.add_parser('pipeline'); s.set_defaults(fn=cmd_pipeline)
+    s.add_argument('pipeline')
+    s.add_argument('--input', action='append', metavar='NAME=PATH')
+    s.add_argument('--platform'); s.add_argument('--profile')
+    s.add_argument('--select', action='append', metavar='CATEGORY=MODULE')
+    s.add_argument('--set', action='append', metavar='NODE.PARAM=VALUE')
+    s.add_argument('--enable', action='append', default=[], metavar='NODE', help='run an optional node')
+    s.add_argument('--preset', help='pipelines/presets/<name>.toml (camera-type param sets)')
+    s.add_argument('--name'); s.add_argument('--from', dest='from_node')
+    s.add_argument('--dry-run', action='store_true')
+    a = ap.parse_args()
+    if a.cmd == 'pipeline':
+        sets = a.set or []
+        a.set_for = lambda nid: [x.split('.', 1)[1] for x in sets if x.startswith(nid + '.')]
+    signal.signal(signal.SIGINT, on_signal)
+    signal.signal(signal.SIGTERM, on_signal)
+    a.fn(a)
+
+
+if __name__ == '__main__':
+    main()

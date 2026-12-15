@@ -1,0 +1,741 @@
+//! "New run": a form over the pipeline file whose plan is resolved live with the runner's own
+//! code, then started as a detached `gsp-cli pipeline ...` process.
+use crate::style::{self, GRAY, ORANGE, RED};
+use crate::{rel, Shared};
+use eframe::egui::{self, RichText};
+use gsp_core::manifest::Pipeline;
+use gsp_core::params::Source;
+use gsp_core::plan::{plan_with_gpu, Plan, Request};
+use indexmap::IndexMap;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+
+/// One entry of the Setup picker: a pipeline, optionally with a camera preset.
+#[derive(Clone, Default)]
+struct Setup {
+    from: String,
+    to: String,
+    label: String,
+    help: String,
+    order: i64,
+    pipe: usize,
+    preset: String,
+}
+
+#[derive(Default)]
+pub struct NewRun {
+    pipelines: Vec<PathBuf>,
+    /// From -> To -> Setup entries, from the pipelines' and presets' `[menu]` tables
+    setups: Vec<Setup>,
+    pipe_idx: usize,
+    pipeline: Option<Pipeline>,
+    pipe_error: Option<String>,
+    inputs: IndexMap<String, String>,
+    platform: String,
+    profile: String,
+    /// slot category -> module (short name)
+    slots: IndexMap<String, String>,
+    preset: String,
+    enable: Vec<String>,
+    /// node -> param -> text (only overridden params)
+    sets: IndexMap<String, IndexMap<String, String>>,
+    name: String,
+    name_auto: bool,
+    plan: Option<Result<Plan, String>>,
+    /// nodes of the last plan that resolved, so params stay editable while an edit is invalid
+    last_good: Option<Vec<gsp_core::plan::PlannedNode>>,
+    dirty: bool,
+    seen_gpu: String,
+    data_in: Vec<String>,
+    children: Vec<(String, Child, PathBuf)>,
+}
+
+fn short(id: &str) -> &str {
+    id.split_once('.').map(|x| x.1).unwrap_or(id)
+}
+
+impl NewRun {
+    pub fn init(&mut self, sh: &Shared) {
+        let current = self.pipelines.get(self.pipe_idx).cloned();
+        self.pipelines = Pipeline::list(&sh.root);
+        self.load_setups(sh);
+        self.pipe_idx = current
+            .and_then(|c| self.pipelines.iter().position(|p| *p == c))
+            .or_else(|| self.setups.first().map(|s| s.pipe))
+            .unwrap_or(0);
+        if self.profile.is_empty() || self.profile == "auto" {
+            self.profile = default_profile(sh);
+        }
+        self.load_pipeline(sh, false);
+    }
+
+    /// Every pipeline is a Setup (its `[menu]`; without one: From "Other", its own name), and
+    /// every preset whose `[menu]` names a pipeline is a Setup of that pipeline's From / To.
+    fn load_setups(&mut self, sh: &Shared) {
+        self.setups.clear();
+        for (i, p) in self.pipelines.iter().enumerate() {
+            let Ok(pl) = Pipeline::load(p) else { continue };
+            let m = &pl.menu;
+            self.setups.push(Setup {
+                from: if m.from.is_empty() { "Other".into() } else { m.from.clone() },
+                to: if m.to.is_empty() { "Splat".into() } else { m.to.clone() },
+                label: if m.setup.is_empty() { pl.name.clone() } else { m.setup.clone() },
+                help: if m.help.is_empty() { pl.description.clone() } else { m.help.clone() },
+                order: m.order,
+                pipe: i,
+                preset: String::new(),
+            });
+        }
+        for name in crate::presets(&sh.root) {
+            let Ok(t) = gsp_core::manifest::load_preset(&sh.root, &name) else { continue };
+            let m = gsp_core::manifest::Menu::from_table(&t);
+            let Some(base) = self.setups.iter().find(|s| s.preset.is_empty() && self.pipelines[s.pipe].file_stem().is_some_and(|x| x.to_string_lossy() == m.pipeline)).cloned() else {
+                continue;
+            };
+            self.setups.push(Setup {
+                label: if m.setup.is_empty() { name.clone() } else { m.setup.clone() },
+                help: format!("preset {name} on {}", base.label),
+                preset: name,
+                ..base
+            });
+        }
+        // From groups by order, then their first appearance; setups keep file order, generic first
+        let order: Vec<(String, i64)> = self.setups.iter().map(|s| (s.from.clone(), s.order)).collect();
+        let rank = |f: &str| order.iter().filter(|(x, _)| x == f).map(|(_, o)| *o).min().unwrap_or(100);
+        self.setups.sort_by_key(|s| (rank(&s.from), s.from.clone(), s.to.clone(), !s.preset.is_empty()));
+    }
+
+    /// The Setup the form is on: this pipeline with this preset, else this pipeline alone.
+    fn current_setup(&self) -> Option<usize> {
+        self.setups
+            .iter()
+            .position(|s| s.pipe == self.pipe_idx && s.preset == self.preset)
+            .or_else(|| self.setups.iter().position(|s| s.pipe == self.pipe_idx && s.preset.is_empty()))
+    }
+
+    fn load_pipeline(&mut self, sh: &Shared, reset: bool) {
+        self.pipeline = None;
+        self.pipe_error = None;
+        self.last_good = None;
+        if let Some(p) = self.pipelines.get(self.pipe_idx) {
+            match Pipeline::load(p) {
+                Ok(pl) => {
+                    if reset || self.platform.is_empty() {
+                        self.platform = pl.select.get("platform").cloned().unwrap_or_else(|| {
+                            sh.mods.in_category("platform").next().map(|m| short(&m.id).to_string()).unwrap_or_default()
+                        });
+                    }
+                    if reset {
+                        self.inputs.clear();
+                        self.slots.clear();
+                        self.enable.clear();
+                        self.sets.clear();
+                        self.preset.clear();
+                    }
+                    for k in pl.inputs.keys() {
+                        self.inputs.entry(k.clone()).or_default();
+                    }
+                    self.inputs.retain(|k, _| pl.inputs.contains_key(k));
+                    for n in &pl.nodes {
+                        if let Some(slot) = &n.slot {
+                            if !self.slots.contains_key(slot) {
+                                let d = pl.select.get(slot).cloned().unwrap_or_else(|| {
+                                    sh.mods.in_category(slot).next().map(|m| short(&m.id).to_string()).unwrap_or_default()
+                                });
+                                self.slots.insert(slot.clone(), d);
+                            }
+                        }
+                    }
+                    for n in &pl.nodes {
+                        if n.enabled && !self.enable.contains(&n.id) {
+                            self.enable.push(n.id.clone());
+                        }
+                    }
+                    if reset || self.name.is_empty() || self.name_auto {
+                        self.name = auto_name(&pl);
+                        self.name_auto = true;
+                    }
+                    self.pipeline = Some(pl);
+                }
+                Err(e) => self.pipe_error = Some(e.0),
+            }
+        }
+        self.data_in = list_data_in(&sh.root);
+        self.dirty = true;
+    }
+
+    pub fn request(&self) -> Option<Request> {
+        let p = self.pipelines.get(self.pipe_idx)?;
+        Some(Request {
+            pipeline: p.clone(),
+            inputs: self.inputs.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.clone(), v.trim().to_string())).collect(),
+            platform: Some(self.platform.clone()).filter(|x| !x.is_empty()),
+            profile: Some(self.profile.clone()).filter(|x| !x.is_empty()),
+            select: self.slots.clone(),
+            sets: self.sets.iter().flat_map(|(n, ps)| ps.iter().map(move |(k, v)| format!("{n}.{k}={v}"))).collect(),
+            enable: self.enable.clone(),
+            preset: Some(self.preset.clone()).filter(|x| !x.is_empty()),
+            name: Some(self.name.trim().to_string()).filter(|x| !x.is_empty()),
+            from: None,
+        })
+    }
+
+    /// Fill the form from an earlier run (Runs → "Load into New run").
+    pub fn load_request(&mut self, sh: &mut Shared, req: Request) {
+        self.pipelines = Pipeline::list(&sh.root);
+        self.load_setups(sh);
+        let want = gsp_core::util::resolve(&req.pipeline);
+        self.pipe_idx = self.pipelines.iter().position(|p| gsp_core::util::resolve(p) == want).unwrap_or(0);
+        self.load_pipeline(sh, true);
+        self.inputs.extend(req.inputs);
+        if let Some(p) = req.platform {
+            self.platform = short(&p).to_string();
+        }
+        if let Some(p) = req.profile {
+            self.profile = short(&p).to_string();
+        }
+        if self.profile == "auto" {
+            self.profile = default_profile(sh);
+        }
+        for (k, v) in req.select {
+            if k != "platform" && k != "profiles" {
+                self.slots.insert(k, short(&v).to_string());
+            }
+        }
+        self.enable = req.enable;
+        self.preset = req.preset.unwrap_or_default();
+        for s in req.sets {
+            if let Some((node, rest)) = s.split_once('.') {
+                if let Some((k, v)) = rest.split_once('=') {
+                    self.sets.entry(node.into()).or_default().insert(k.into(), v.into());
+                }
+            }
+        }
+        self.dirty = true;
+        sh.note("settings loaded from the run, with a new run name");
+    }
+
+    pub fn has_children(&self) -> bool {
+        !self.children.is_empty()
+    }
+
+    /// Notice runners that exited (config errors show their message).
+    pub fn reap(&mut self, sh: &mut Shared) {
+        let mut i = 0;
+        while i < self.children.len() {
+            let (name, child, log) = &mut self.children[i];
+            match child.try_wait() {
+                Ok(Some(st)) => {
+                    let code = st.code().unwrap_or(-1);
+                    match code {
+                        0 => sh.note(format!("run {name} finished")),
+                        130 => sh.note(format!("run {name} cancelled")),
+                        2 => {
+                            let t = gsp_core::runs::tail(log, 2000);
+                            sh.error(format!("run {name} did not start: {}", t.lines().last().unwrap_or("").trim()))
+                        }
+                        _ => sh.error(format!("run {name} failed (exit {code}), see its log")),
+                    }
+                    self.children.remove(i);
+                }
+                _ => i += 1,
+            }
+        }
+    }
+
+    fn replan(&mut self, sh: &Shared) {
+        self.seen_gpu = sh.gpu_name();
+        self.plan = self.request().map(|req| {
+            let gpu = sh.gpu_name();
+            plan_with_gpu(&sh.mods, &req, &move || gpu.clone()).map_err(|e| e.0)
+        });
+        if let Some(Ok(p)) = &self.plan {
+            self.last_good = Some(p.nodes.clone());
+        }
+        self.dirty = false;
+    }
+
+    /// Returns the run directory when a run was started.
+    pub fn ui(&mut self, root_ui: &mut egui::Ui, sh: &mut Shared) -> Option<PathBuf> {
+        if self.dirty || (self.profile == "auto" && self.seen_gpu != sh.gpu_name()) {
+            self.replan(sh);
+        }
+        let mut started = None;
+        egui::Panel::bottom("start").show(root_ui, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Run name");
+                let r = ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(320.0));
+                if r.changed() {
+                    self.name_auto = false;
+                    self.dirty = true;
+                }
+                if ui.small_button("new name").clicked() {
+                    if let Some(pl) = &self.pipeline {
+                        self.name = auto_name(pl);
+                        self.name_auto = true;
+                        self.dirty = true;
+                    }
+                }
+                let exists = sh.root.join("data/out").join(self.name.trim()).join("run.json").exists();
+                let ok = matches!(self.plan, Some(Ok(_))) && !exists;
+                let b = ui.add_enabled(ok, egui::Button::new(RichText::new("▶  Start run").strong().size(16.0)));
+                if b.clicked() {
+                    match self.launch(sh) {
+                        Ok(dir) => started = Some(dir),
+                        Err(e) => sh.error(e),
+                    }
+                }
+                if exists {
+                    ui.colored_label(ORANGE, "a run with this name exists; pick another name (resume it from the Runs tab)");
+                }
+            });
+            match &self.plan {
+                Some(Err(e)) => {
+                    ui.colored_label(RED, format!("✖ {e}"));
+                }
+                Some(Ok(p)) => {
+                    let n = p.nodes.iter().filter(|n| n.job.is_some()).count();
+                    ui.label(RichText::new(format!(
+                        "✔ plan resolved: {n} node(s) will run with {} / {}, output: {}",
+                        short(&p.ctx.platform.id),
+                        short(&p.ctx.profile.id),
+                        rel(&sh.root, &p.run_dir)
+                    )).color(style::GREEN));
+                }
+                None => {}
+            }
+            ui.add_space(4.0);
+        });
+        egui::CentralPanel::default().show(root_ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.form(ui, sh));
+        });
+        started
+    }
+
+    fn form(&mut self, ui: &mut egui::Ui, sh: &mut Shared) {
+        let mut changed = false;
+        let mut pipe_changed = false;
+        ui.heading("What to make");
+        let cur = self.current_setup();
+        let cur_s = cur.and_then(|i| self.setups.get(i).cloned()).unwrap_or_default();
+        let uniq = |v: Vec<String>| {
+            let mut out: Vec<String> = Vec::new();
+            for x in v {
+                if !out.contains(&x) {
+                    out.push(x);
+                }
+            }
+            out
+        };
+        let froms = uniq(self.setups.iter().map(|s| s.from.clone()).collect());
+        let tos = uniq(self.setups.iter().filter(|s| s.from == cur_s.from).map(|s| s.to.clone()).collect());
+        let mut pick: Option<usize> = None;
+        egui::Grid::new("what").num_columns(3).spacing([10.0, 6.0]).show(ui, |ui| {
+            ui.label("From").on_hover_text("the kind of recording");
+            egui::ComboBox::from_id_salt("from").width(300.0).selected_text(&cur_s.from).show_ui(ui, |ui| {
+                for f in &froms {
+                    if ui.selectable_label(*f == cur_s.from, f).clicked() && *f != cur_s.from {
+                        pick = self.setups.iter().position(|s| &s.from == f);
+                    }
+                }
+            });
+            ui.label("");
+            ui.end_row();
+            ui.label("To").on_hover_text("what the run makes");
+            egui::ComboBox::from_id_salt("to").width(300.0).selected_text(&cur_s.to).show_ui(ui, |ui| {
+                for t in &tos {
+                    if ui.selectable_label(*t == cur_s.to, t).clicked() && *t != cur_s.to {
+                        pick = self.setups.iter().position(|s| s.from == cur_s.from && &s.to == t);
+                    }
+                }
+            });
+            ui.label("");
+            ui.end_row();
+            ui.label("Setup").on_hover_text("the camera or sensor rig the recording comes from");
+            let shown = if cur.is_some() && cur_s.preset != self.preset && !self.preset.is_empty() {
+                format!("{}  + preset {}", cur_s.label, self.preset)
+            } else {
+                cur_s.label.clone()
+            };
+            egui::ComboBox::from_id_salt("setup").width(300.0).selected_text(shown).show_ui(ui, |ui| {
+                for (i, s) in self.setups.iter().enumerate() {
+                    if s.from == cur_s.from && s.to == cur_s.to {
+                        let r = ui.selectable_label(Some(i) == cur, &s.label).on_hover_text(&s.help);
+                        if r.clicked() && Some(i) != cur {
+                            pick = Some(i);
+                        }
+                    }
+                }
+            });
+            ui.label(RichText::new(&cur_s.help).weak());
+            ui.end_row();
+        });
+        if let Some(pl) = &self.pipeline {
+            ui.label(RichText::new(format!("pipeline {}: {}", pl.stem(), pl.description)).weak());
+        }
+        if let Some(i) = pick {
+            let s = self.setups[i].clone();
+            if s.pipe != self.pipe_idx {
+                self.pipe_idx = s.pipe;
+                pipe_changed = true;
+            }
+            self.preset = s.preset.clone();
+            changed = true;
+        }
+        if pipe_changed {
+            // keep inputs both pipelines have (e.g. the bag when switching setup); the preset
+            // comes with the setup
+            let keep = self.inputs.clone();
+            let preset = self.preset.clone();
+            self.load_pipeline(sh, true);
+            self.preset = preset;
+            for (k, v) in keep {
+                if let Some(slot) = self.inputs.get_mut(&k) {
+                    *slot = v;
+                }
+            }
+            return;
+        }
+        if changed {
+            self.dirty = true;
+        }
+        if let Some(e) = &self.pipe_error {
+            ui.colored_label(RED, e);
+            return;
+        }
+        let Some(pl) = self.pipeline.clone() else { return };
+
+        ui.add_space(8.0);
+        ui.heading("Inputs");
+        egui::Grid::new("inputs").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
+            for (name, spec) in &pl.inputs {
+                ui.label(RichText::new(name).strong()).on_hover_text(&spec.help);
+                ui.label(RichText::new(format!("{}{}", spec.kind, if spec.optional { " (optional)" } else { "" })).weak());
+                let v = self.inputs.entry(name.clone()).or_default();
+                ui.horizontal(|ui| {
+                    if ui.add(egui::TextEdit::singleline(v).desired_width(520.0).hint_text(&spec.help)).changed() {
+                        changed = true;
+                    }
+                    ui.menu_button("data/in …", |ui| {
+                        if self.data_in.is_empty() {
+                            ui.label("data/in is empty");
+                        }
+                        for f in &self.data_in {
+                            if ui.button(f).clicked() {
+                                *v = format!("data/in/{f}");
+                                changed = true;
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                let t = v.trim();
+                if t.is_empty() {
+                    ui.label(RichText::new(if spec.optional { "—" } else { "required" }).color(if spec.optional { GRAY } else { ORANGE }));
+                } else if let Some(why) = gsp_core::kinds::check(spec.kind.trim_end_matches('?'), t) {
+                    ui.label(RichText::new(why).color(RED));
+                } else {
+                    ui.label(RichText::new("✔").color(style::GREEN));
+                }
+                ui.end_row();
+            }
+        });
+
+        ui.add_space(8.0);
+        ui.heading("Platform and GPU");
+        egui::Grid::new("hw").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+            ui.label("Platform");
+            ui.horizontal(|ui| {
+                for m in sh.mods.in_category("platform") {
+                    if ui.radio_value(&mut self.platform, short(&m.id).to_string(), &m.name).on_hover_text(&m.description).changed() {
+                        changed = true;
+                    }
+                }
+            });
+            ui.end_row();
+            ui.label("GPU profile");
+            ui.horizontal(|ui| {
+                for m in sh.mods.in_category("profiles") {
+                    if ui.radio_value(&mut self.profile, short(&m.id).to_string(), &m.name).on_hover_text(&m.description).changed() {
+                        changed = true;
+                    }
+                }
+            });
+            ui.end_row();
+        });
+
+        if self.slots.keys().any(|k| k != "fusion") {
+            ui.add_space(8.0);
+            ui.heading("Modules");
+            egui::Grid::new("slots").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                let mut switched: Vec<(String, String)> = Vec::new();
+                for (slot, choice) in self.slots.iter_mut() {
+                    if slot == "fusion" {
+                        continue;
+                    }
+                    ui.label(slot.as_str());
+                    ui.horizontal(|ui| {
+                        for m in sh.mods.in_category(slot) {
+                            if ui.radio_value(choice, short(&m.id).to_string(), &m.name).on_hover_text(&m.description).changed() {
+                                changed = true;
+                                switched.push((slot.clone(), m.id.clone()));
+                            }
+                        }
+                    });
+                    ui.end_row();
+                }
+                // edits of params the newly selected module does not have would block the plan
+                for (slot, mid) in switched {
+                    let Some(m) = sh.mods.map.get(&mid) else { continue };
+                    let mut dropped = Vec::new();
+                    for n in pl.nodes.iter().filter(|n| n.slot.as_deref() == Some(slot.as_str())) {
+                        if let Some(ov) = self.sets.get_mut(&n.id) {
+                            ov.retain(|k, _| {
+                                let keep = m.params.contains_key(k);
+                                if !keep {
+                                    dropped.push(format!("{}.{k}", n.id));
+                                }
+                                keep
+                            });
+                        }
+                    }
+                    self.sets.retain(|_, v| !v.is_empty());
+                    if !dropped.is_empty() {
+                        sh.note(format!("{} has no {}; those edits were removed", m.name, dropped.join(", ")));
+                    }
+                }
+            });
+        }
+
+        if !pl.options.is_empty() {
+            ui.add_space(8.0);
+            ui.heading("Reconstruction options");
+            // module a node runs: its own, or the module chosen for its slot
+            let module_of = |id: &str| -> Option<String> {
+                let n = pl.nodes.iter().find(|n| n.id == id)?;
+                n.module.clone().or_else(|| n.slot.as_ref().and_then(|s| self.slots.get(s).map(|c| format!("{s}.{c}"))))
+            };
+            let norm = |v: &str| match v.to_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => "true".to_string(),
+                "0" | "false" | "no" | "off" => "false".to_string(),
+                x => x.to_string(),
+            };
+            let mut toggles: Vec<(usize, bool)> = Vec::new();
+            egui::Grid::new("options").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                for (i, o) in pl.options.iter().enumerate() {
+                    // every param it sets must exist in the module that node runs now
+                    let missing: Vec<String> = o
+                        .set
+                        .iter()
+                        .filter(|(n, k, _)| module_of(n).and_then(|m| sh.mods.map.get(&m)).map(|m| !m.params.contains_key(k)).unwrap_or(true))
+                        .map(|(n, _, _)| module_of(n).unwrap_or_default())
+                        .collect();
+                    let on = o.enable.iter().all(|e| self.enable.contains(e))
+                        && o.set.iter().all(|(n, k, v)| self.sets.get(n).and_then(|m| m.get(k)).map(|x| norm(x) == norm(v)).unwrap_or(false));
+                    let mut b = on;
+                    let ok = missing.is_empty();
+                    if !ok && o.enable.iter().any(|e| self.enable.contains(e)) {
+                        toggles.push((i, false)); // its steps only feed params this trainer lacks
+                    }
+                    let r = ui.add_enabled(ok, egui::Checkbox::new(&mut b, RichText::new(&o.label).strong()));
+                    let r = if ok { r.on_hover_text(&o.help) } else { r.on_disabled_hover_text(format!("not supported by {}", missing.join(", "))) };
+                    if r.changed() {
+                        toggles.push((i, b));
+                    }
+                    ui.label(RichText::new(if ok { o.help.clone() } else { format!("not supported by {}", missing.join(", ")) }).weak());
+                    ui.end_row();
+                }
+            });
+            for (i, b) in toggles {
+                let o = &pl.options[i];
+                for e in &o.enable {
+                    self.enable.retain(|x| x != e);
+                    if b {
+                        self.enable.push(e.clone());
+                    }
+                }
+                for (n, k, v) in &o.set {
+                    let ov = self.sets.entry(n.clone()).or_default();
+                    if b {
+                        ov.insert(k.clone(), v.clone());
+                    } else {
+                        ov.shift_remove(k);
+                    }
+                }
+                self.sets.retain(|_, v| !v.is_empty());
+                changed = true;
+            }
+        }
+
+        ui.add_space(8.0);
+        ui.heading("Nodes");
+        ui.label(RichText::new("Values show where they come from: default < profile < pipeline < preset < set (your edit).").weak());
+        let plan_nodes = match &self.plan {
+            Some(Ok(p)) => Some(p.nodes.clone()),
+            _ => self.last_good.clone(),
+        };
+        for n in &pl.nodes {
+            let pn = plan_nodes.as_ref().and_then(|v| v.iter().find(|x| x.id == n.id).cloned());
+            let module = pn.as_ref().map(|p| p.module.clone()).unwrap_or_else(|| {
+                n.module.clone().or_else(|| n.slot.as_ref().and_then(|s| self.slots.get(s)).map(|c| format!("{}.{c}", n.slot.as_ref().unwrap()))).unwrap_or_default()
+            });
+            ui.horizontal(|ui| {
+                if n.optional {
+                    let mut on = self.enable.contains(&n.id);
+                    if ui.checkbox(&mut on, "").on_hover_text("optional node: run it").changed() {
+                        if on { self.enable.push(n.id.clone()) } else { self.enable.retain(|x| x != &n.id) }
+                        changed = true;
+                    }
+                } else {
+                    ui.add_space(24.0);
+                }
+                let active = pn.as_ref().map(|p| p.state != "disabled").unwrap_or(!n.optional || self.enable.contains(&n.id));
+                let nsets = self.sets.get(&n.id).map(|m| m.len()).unwrap_or(0);
+                let edited = if nsets > 0 { format!("   ({nsets} edited)") } else { String::new() };
+                let title = RichText::new(format!("{}   {}:{}{edited}", n.id, module, n.entry)).strong().color(if active { ui.visuals().text_color() } else { GRAY });
+                egui::CollapsingHeader::new(title).id_salt(("node", &n.id)).default_open(false).show(ui, |ui| {
+                    let Some(pn) = &pn else {
+                        ui.label(RichText::new("resolve the errors above to see params").weak());
+                        return;
+                    };
+                    let Some(resolved) = &pn.resolved else {
+                        ui.label(RichText::new("disabled").weak());
+                        return;
+                    };
+                    let Some(m) = sh.mods.map.get(&pn.module) else { return };
+                    if let Some(job) = &pn.job {
+                        for (k, v) in &job.inputs {
+                            ui.label(RichText::new(format!("in {k} = {}", rel(&sh.root, Path::new(v)))).monospace().weak());
+                        }
+                    }
+                    egui::Grid::new(("params", &n.id)).num_columns(4).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
+                        for (pname, (val, src)) in resolved {
+                            let spec = &m.params[pname];
+                            ui.label(pname).on_hover_text(format!("{} ({})", spec.help, spec.kind));
+                            let ov = self.sets.entry(n.id.clone()).or_default();
+                            let mut text = ov.get(pname).cloned().unwrap_or_else(|| val.edit_str());
+                            let before = text.clone();
+                            match spec.kind.as_str() {
+                                "bool" => {
+                                    let mut b = matches!(text.to_lowercase().as_str(), "1" | "true" | "yes" | "on");
+                                    if ui.checkbox(&mut b, "").changed() {
+                                        text = if b { "true".into() } else { "false".into() };
+                                    }
+                                }
+                                "enum" => {
+                                    egui::ComboBox::from_id_salt(("enum", &n.id, pname)).selected_text(text.clone()).show_ui(ui, |ui| {
+                                        for c in &spec.choices {
+                                            ui.selectable_value(&mut text, c.clone(), c);
+                                        }
+                                    });
+                                }
+                                _ => {
+                                    ui.add(egui::TextEdit::singleline(&mut text).desired_width(220.0));
+                                }
+                            }
+                            if text != before {
+                                ov.insert(pname.clone(), text);
+                                changed = true;
+                            }
+                            let srcl = RichText::new(src.label()).small();
+                            ui.label(match src {
+                                Source::Set => srcl.color(ORANGE),
+                                Source::Default => srcl.weak(),
+                                _ => srcl.color(style::BLUE),
+                            });
+                            if ov.contains_key(pname) {
+                                if ui.small_button("reset").clicked() {
+                                    ov.shift_remove(pname);
+                                    changed = true;
+                                }
+                            } else {
+                                ui.label("");
+                            }
+                            ui.end_row();
+                        }
+                    });
+                    self.sets.retain(|_, v| !v.is_empty());
+                });
+            });
+        }
+        if changed {
+            self.dirty = true;
+        }
+    }
+
+    fn launch(&mut self, sh: &mut Shared) -> Result<PathBuf, String> {
+        if self.name_auto {
+            if let Some(pl) = &self.pipeline {
+                self.name = auto_name(pl);
+            }
+        }
+        self.replan(sh);
+        let req = self.request().ok_or("no pipeline")?;
+        let plan = match &self.plan {
+            Some(Ok(p)) => p.clone(),
+            Some(Err(e)) => return Err(e.clone()),
+            None => return Err("no plan".into()),
+        };
+        let dir = plan.run_dir.clone();
+        if dir.join("run.json").exists() {
+            return Err(format!("{} already exists", rel(&sh.root, &dir)));
+        }
+        let child = spawn_runner(&sh.root, &req, &dir)?;
+        sh.note(format!("started {} (runner pid {})", plan.name, child.id()));
+        self.children.push((plan.name.clone(), child, dir.join("runner.log")));
+        if self.name_auto {
+            self.name = auto_name(&plan.pipeline);
+        }
+        self.dirty = true;
+        Ok(dir)
+    }
+}
+
+/// RTX 4060 profile when there is one, else the first GPU profile.
+fn default_profile(sh: &Shared) -> String {
+    let ids: Vec<String> = sh.mods.in_category("profiles").map(|m| short(&m.id).to_string()).collect();
+    ids.iter().find(|x| x.as_str() == "rtx4060").or(ids.first()).cloned().unwrap_or_else(|| "rtx4060".into())
+}
+
+fn auto_name(pl: &Pipeline) -> String {
+    format!("{}_{}", pl.stem(), chrono::Local::now().format("%Y%m%d_%H%M%S"))
+}
+
+fn list_data_in(root: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(root.join("data/in"))
+        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// Start `gsp-cli` with `req` as a detached process (own session) logging to `<run>/runner.log`.
+pub fn spawn_runner(root: &Path, req: &Request, dir: &Path) -> Result<Child, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("gsp-cli");
+    if !exe.exists() {
+        return Err(format!("{} not found (build the whole workspace: cargo build --release)", exe.display()));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let log = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("runner.log")).map_err(|e| e.to_string())?;
+    let log2 = log.try_clone().map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(&exe);
+    cmd.args(req.to_args()).current_dir(root).stdin(Stdio::null()).stdout(log).stderr(log2);
+    // detached: own session, so closing the app (or its terminal) never stops the run
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    cmd.spawn().map_err(|e| format!("start {}: {e}", exe.display()))
+}
+
+impl NewRun {
+    /// Keep track of a runner started elsewhere (Resume), so its exit is reported.
+    pub fn adopt(&mut self, name: String, child: Child, log: PathBuf) {
+        self.children.push((name, child, log));
+    }
+}

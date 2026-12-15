@@ -1,0 +1,80 @@
+# Any video -> COLMAP -> 3DGS / 3DGUT splat.
+#   bin/gsp pipeline pipelines/video_to_splat.toml --input video=data/in/clip.mp4 \
+#       [--preset gopro-wide] [--select trainers=3dgut] [--profile rtx4090] [--enable split --enable render --enable eval]
+name        = "Video to splat"
+description = "Frames from a video file, COLMAP poses, one trainer."
+
+[menu]                   # GSP Studio New run: From -> To -> Setup
+from  = "Video file"
+to    = "Splat"
+setup = "Generic (any camera)"
+help  = "no camera preset: COLMAP guesses the lens"
+order = 1
+
+[inputs]
+video = { type = "video", help = "a video file, e.g. data/in/clip.mp4" }
+
+[select]                 # defaults; the app / CLI can change every slot
+platform = "cuda13"
+profiles = "auto"
+trainers = "inria3dgs"
+
+[[node]]
+id     = "frames"
+module = "ingest.video"
+inputs = { video = "$video" }
+
+[[node]]
+id     = "sfm"
+module = "sfm.colmap"
+inputs = { images = "frames.images" }
+
+[[node]]
+id       = "people"
+module   = "dataset.people_masks"
+optional = true                      # option "people"
+inputs   = { dataset = "sfm.dataset" }
+
+[[node]]
+id       = "split"
+module   = "dataset.holdout_split"
+optional = true                      # enable for a scored run
+inputs   = { dataset = ["people.dataset", "sfm.dataset"] }
+
+[[node]]
+id     = "train"
+slot   = "trainers"
+inputs = { dataset = ["split.train", "people.dataset", "sfm.dataset"] }   # train views only when the split is enabled
+
+[[node]]
+id       = "render"
+slot     = "trainers"
+entry    = "render"
+optional = true
+inputs   = { model = "train.model", cameras = "split.test" }
+
+[[node]]
+id       = "eval"
+module   = "eval.masked_metrics"
+optional = true
+inputs   = { renders = "render.renders", test = "split.test" }
+
+# ---- reconstruction options: GUI checkboxes ("Reconstruction options"); each one is only
+# --enable <node> / --set <node>.<param>=..., usable on the command line the same way.
+[[option]]
+id    = "exposure"
+label = "Exposure compensation"
+help  = "learned colour transform per training image (auto-exposure / white balance)"
+set   = { train = { exposure = true } }
+
+[[option]]
+id     = "people"
+label  = "Mask people"
+help   = "cut detected people out of train and test masks (Mask R-CNN)"
+enable = ["people"]
+
+[[option]]
+id    = "pose"
+label = "Refine camera poses"
+help  = "small pose corrections learned while training (gsplat)"
+set   = { train = { pose_opt = true } }

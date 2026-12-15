@@ -1,0 +1,16 @@
+[package]
+name = "gsp-cli"
+description = "Headless runner, same commands and files as bin/gsp; the GUI starts runs through it"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "gsp-cli"
+path = "src/main.rs"
+
+[dependencies]
+gsp-core.workspace = true
+anyhow.workspace = true
+libc.workspace = true
+indexmap.workspace = true
+serde_json.workspace = true

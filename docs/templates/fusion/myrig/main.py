@@ -1,0 +1,78 @@
+"""Template fusion entry: rig recording -> COLMAP dataset (images + poses) + point cloud.
+
+Fill in `frames()` and `map_points()`. The rest writes the standard outputs the generic modules
+read (docs/MODULES.md, "Data types"), so the split, trainers and eval work unchanged.
+"""
+import os
+import cv2
+import numpy as np
+
+import gsp
+
+E = os.environ
+P = lambda k: E['GSP_P_' + k.upper()]   # noqa: E731
+BAG, OUT = E['GSP_IN_BAG'], E['GSP_OUT']
+
+
+def frames():
+    """TODO: yield (name, bgr_image, camera, qvec, tvec) for each kept frame.
+
+    name:   relative image path, e.g. 'cam0/00012.png' (subfolders are fine)
+    camera: {'id': 1, 'model': 'PINHOLE', 'width': w, 'height': h, 'params': [fx, fy, cx, cy]}
+            (one dict per physical camera; reuse the same dict for all its frames)
+    qvec, tvec: world -> camera rotation (w, x, y, z) and translation, COLMAP convention
+
+    Typical rig: read P('camera_topic') from the bag, take every P('frame_step')-th frame, look up
+    the pose at its timestamp in your trajectory (LIO / SLAM / GNSS) and apply your
+    camera <- LiDAR extrinsic. Undistort here if your camera is not a pinhole.
+    """
+    raise NotImplementedError('fill in frames() in ' + os.path.join(E['GSP_MODULE_DIR'], 'main.py'))
+    yield
+
+
+def map_points():
+    """TODO: return an N x 6 array (x y z r g b, world frame) to start training from and to
+    check splats against: your LiDAR map, or np.zeros((0, 6)) if you have none."""
+    raise NotImplementedError('fill in map_points() in ' + os.path.join(E['GSP_MODULE_DIR'], 'main.py'))
+
+
+def write_model(path, cams, imgs, pts):
+    """COLMAP text model (same layout as lib/colmap_io.write_text_model, without pycolmap)."""
+    os.makedirs(path, exist_ok=True)
+    with open(os.path.join(path, 'cameras.txt'), 'w') as f:
+        for c in cams.values():
+            f.write(f'{c["id"]} {c["model"]} {c["width"]} {c["height"]} {" ".join(map(str, c["params"]))}\n')
+    with open(os.path.join(path, 'images.txt'), 'w') as f:
+        for i in imgs:
+            f.write(f'{i["id"]} {" ".join(map(str, i["qvec"]))} {" ".join(map(str, i["tvec"]))} {i["camera_id"]} {i["name"]}\n\n')
+    with open(os.path.join(path, 'points3D.txt'), 'w') as f:
+        for j, p in enumerate(pts, 1):
+            f.write(f'{j} {p[0]} {p[1]} {p[2]} {int(p[3])} {int(p[4])} {int(p[5])} 0\n')
+
+
+def write_ply(path, pts):
+    with open(path, 'w') as f:
+        f.write('ply\nformat ascii 1.0\n'
+                f'element vertex {len(pts)}\n'
+                'property float x\nproperty float y\nproperty float z\n'
+                'property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n')
+        for x, y, z, r, g, b in pts:
+            f.write(f'{x} {y} {z} {int(r)} {int(g)} {int(b)}\n')
+
+
+gsp.stage('frames')
+ds = os.path.join(OUT, 'dataset')
+cams, imgs = {}, []
+for i, (name, img, cam, q, t) in enumerate(frames(), 1):
+    dst = os.path.join(ds, 'images', name)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    cv2.imwrite(dst, img)
+    cams[cam['id']] = cam
+    imgs.append({'id': i, 'camera_id': cam['id'], 'name': name, 'qvec': list(q), 'tvec': list(t)})
+gsp.metric('images', len(imgs))
+
+gsp.stage('map')
+pts = np.asarray(map_points(), dtype=float).reshape(-1, 6)
+write_model(os.path.join(ds, 'sparse/0'), cams, imgs, pts)
+write_ply(os.path.join(OUT, 'map.ply'), pts)
+gsp.metric('map_points', len(pts))

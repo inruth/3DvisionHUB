@@ -1,0 +1,15 @@
+# GoPro in Wide / SuperView / HyperView (strong fisheye distortion).
+
+[menu]                   # a Setup under From "Video file" in GSP Studio
+from     = "Video file"
+setup    = "GoPro, Wide / SuperView lens"
+pipeline = "video_to_splat"
+
+[params."ingest.video"]
+fps        = 3
+sharp_pick = 3
+
+[params."sfm.colmap"]
+camera_model = "OPENCV_FISHEYE"
+fov_deg      = 118        # GoPro Wide, 16:9 horizontal FOV (focal prior, refined by BA)
+matcher      = "auto"

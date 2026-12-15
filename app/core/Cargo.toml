@@ -1,0 +1,16 @@
+[package]
+name = "gsp-core"
+description = "Module contract of the 3DGS pipeline: manifests, params, planning, execution, run records"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+indexmap.workspace = true
+libc.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+sha2 = "0.10"

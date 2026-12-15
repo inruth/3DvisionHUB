@@ -1,0 +1,68 @@
+[module]
+id          = "slam.loop2d"
+name        = "2D loop closure"
+category    = "slam"
+select      = "many"
+description = "Correct heading / position drift of any LiDAR trajectory on one level floor: cut the walk into short submaps (locally consistent), turn each into a 2D wall image (slice between floor and ceiling, seen from above), place each submap by matching its walls against everything placed so far, then solve a small 2D pose graph (x, y, heading) and write the corrected trajectory. Height, roll and pitch stay as they were. Writes plan views before / after to check by eye. No rig parameters: any ros2bag with a PointCloud2 topic and a TUM trajectory of that LiDAR."
+requires    = []
+
+[entries.main]
+run     = "loop2d.py"
+runtime = "ros"
+inputs  = { bag = "ros2bag", trajectory = "tum_trajectory" }
+outputs = { trajectory = { type = "tum_trajectory", path = "trajectory.tum" }, report = { type = "report", path = "." } }
+
+[params.lidar_topic]
+type = "str"
+default = ""
+help = "PointCloud2 topic; empty = the first PointCloud2 topic in the bag."
+
+[params.up]
+type = "str"
+default = "planes"
+help = "Gravity axis in the trajectory frame: planes = from the data (floor / ceiling are the dominant flat surfaces), or 'x,y,z'. Its sign does not matter."
+
+[params.submap_s]
+type = "float"
+default = 6.0
+help = "Submap length (s). Short enough that the input trajectory is consistent inside it."
+
+[params.res]
+type = "float"
+default = 0.05
+help = "2D grid cell (m)."
+
+[params.band_margin]
+type = "float"
+default = 0.3
+help = "Slice from this far above the floor to this far below the ceiling (floor / ceiling = 2nd / 98th height percentile)."
+
+[params.max_rot]
+type = "float"
+default = 10.0
+help = "Placing a submap: search heading this many degrees around the previous submap's correction."
+
+[params.max_shift]
+type = "float"
+default = 1.0
+help = "Placing a submap: search position this many metres around the guess."
+
+[params.min_score]
+type = "float"
+default = 0.35
+help = "A match counts when this fraction of the submap's wall cells land on walls already placed (blurred)."
+
+[params.point_step]
+type = "int"
+default = 4
+help = "Use every Nth LiDAR point (speed)."
+
+[params.min_range]
+type = "float"
+default = 0.5
+help = "Ignore points closer than this (m): the operator / rig."
+
+[params.max_range]
+type = "float"
+default = 20.0
+help = "Ignore points farther than this (m)."

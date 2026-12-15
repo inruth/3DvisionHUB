@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Starts GSP Studio with the same environment as a terminal (PATH, conda/venv, CUDA from
+# ~/.bashrc), so runs started from the app menu find colmap, ffmpeg, python, nvidia-smi.
+# Works in two layouts:
+#   repo:    app/desktop/gsp-studio-launch, binaries in app/target/release, root = the repo
+#   release: <release>/gsp-studio-launch, binaries in <release>/bin, root = $GSP_ROOT
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+if [ -x "$here/bin/gsp-studio" ]; then
+  bin="$here/bin/gsp-studio"; cli="$here/bin/gsp-cli"
+  root="${GSP_ROOT:-}"
+  if [ -z "$root" ] || [ ! -d "$root/modules" ] || [ ! -d "$root/pipelines" ]; then
+    notify-send "GSP Studio" "GSP_ROOT does not point to a 3dgs-pipeline checkout; rerun install.sh --root <repo>" 2>/dev/null
+    exit 1
+  fi
+  root="$(cd "$root" && pwd)"
+else
+  root="$(cd "$here/../.." && pwd)"
+  bin="$root/app/target/release/gsp-studio"; cli="$root/app/target/release/gsp-cli"
+fi
+if [ ! -x "$bin" ] || [ ! -x "$cli" ]; then
+  notify-send "GSP Studio" "Not built yet: cd $root/app && cargo build --release" 2>/dev/null
+  exit 1
+fi
+cd "$root"
+export GSP_ROOT="$root"
+exec bash -ic 'exec "$0"' "$bin"

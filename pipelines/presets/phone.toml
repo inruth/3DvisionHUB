@@ -1,0 +1,14 @@
+# Phone video (normal lens). Starting point: tune and note what works.
+
+[menu]                   # a Setup under From "Video file" in GSP Studio
+from     = "Video file"
+setup    = "Phone video"
+pipeline = "video_to_splat"
+
+[params."ingest.video"]
+fps        = 3
+sharp_pick = 3
+
+[params."sfm.colmap"]
+camera_model = "OPENCV"
+matcher      = "auto"

@@ -1,0 +1,58 @@
+[module]
+id          = "optimize.lidar_floater_cleanup"
+name        = "LiDAR floater cleanup"
+category    = "optimize"
+select      = "many"
+description = "Delete Gaussians that float in free space in front of the LiDAR surface, as seen from the training cameras. Works on any splat_ply (3DGS or exported 3DGUT), no retraining, CPU only. Needs a point cloud in the same metric frame as the cameras (true for LiDAR-posed datasets, not for plain COLMAP ones)."
+
+[entries.main]
+run     = "clean_splat.py"
+runtime = "gs"
+inputs  = { splat = "splat_ply", map = "point_cloud", cameras = "colmap_dataset" }
+outputs = { splat = { type = "splat_ply", path = "splat.ply" }, stats = { type = "json", path = "stats.json" } }
+
+[params.preset]
+type    = "enum"
+choices = ["strong", "gentle"]
+default = "strong"
+help    = "strong: front_frac 0.5, no glare keep. gentle: front_frac 0.7, keep bright (0.7) Gaussians (light glare). Explicit front_frac / keep_bright override it."
+
+[params.margin_cm]
+type = "float"
+default = 10
+help = "A Gaussian counts as 'in front' when it is this many cm closer than the LiDAR surface. Smaller = more aggressive."
+
+[params.rel]
+type = "float"
+default = 0.0
+help = "Extra margin as a fraction of the LiDAR depth (0.05 = +5 % of the distance)."
+
+[params.front_frac]
+type = "float"
+default = -1
+help = "Remove when in front in at least this fraction of the views that see it (-1 = from preset)."
+
+[params.keep_bright]
+type = "float"
+default = -1
+help = "Keep Gaussians whose base colour luminance (0-1) is above this; 0 = off, -1 = from preset."
+
+[params.min_views]
+type = "int"
+default = 3
+help = "Only judge Gaussians seen by at least this many cameras."
+
+[params.max_opacity]
+type = "float"
+default = 1.01
+help = "Only remove Gaussians fainter than this (1.01 = any)."
+
+[params.every]
+type = "int"
+default = 3
+help = "Use every Nth camera (1 = all, slower)."
+
+[params.res]
+type = "int"
+default = 200
+help = "Depth map width in px (height follows the camera aspect)."

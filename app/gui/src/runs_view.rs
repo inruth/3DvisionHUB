@@ -1,0 +1,552 @@
+//! "Runs": every run in data/out, live node states/progress/metrics, logs, stop, resume.
+use crate::style::{self, state_text, GRAY, GREEN, ORANGE, RED};
+use crate::{rel, Shared};
+use eframe::egui::{self, RichText};
+use gsp_core::plan::Request;
+use gsp_core::runs::{self, RunDetail, RunSummary};
+use serde_json::Value as J;
+use indexmap::IndexMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+pub struct RunsView {
+    runs: Vec<RunSummary>,
+    last_list: Option<Instant>,
+    selected: Option<PathBuf>,
+    detail: Option<RunDetail>,
+    last_detail: Option<Instant>,
+    /// "node/entry" or "runner"
+    log_sel: Option<String>,
+    /// follow the running node until the user picks a log
+    log_auto: bool,
+    log_text: String,
+    last_log: Option<Instant>,
+    confirm_stop: bool,
+    filter: String,
+    /// runners started from here (resume); handed to NewRun for exit reporting
+    pub started: Vec<(String, std::process::Child, PathBuf)>,
+    /// Compare mode: runs ticked in the list, side by side in the main panel
+    compare_mode: bool,
+    compare: Vec<PathBuf>,
+    compare_cache: Vec<(RunDetail, IndexMap<String, f64>)>,
+    last_compare: Option<Instant>,
+}
+
+impl Default for RunsView {
+    fn default() -> Self {
+        RunsView {
+            runs: vec![],
+            last_list: None,
+            selected: None,
+            detail: None,
+            last_detail: None,
+            log_sel: None,
+            log_auto: true,
+            log_text: String::new(),
+            last_log: None,
+            confirm_stop: false,
+            filter: String::new(),
+            started: vec![],
+            compare_mode: false,
+            compare: vec![],
+            compare_cache: vec![],
+            last_compare: None,
+        }
+    }
+}
+
+fn due(t: &Option<Instant>, every: Duration) -> bool {
+    t.map(|t| t.elapsed() >= every).unwrap_or(true)
+}
+
+fn s<'a>(v: &'a J, k: &str) -> &'a str {
+    v.get(k).and_then(J::as_str).unwrap_or("")
+}
+
+fn short(id: &str) -> &str {
+    id.split_once('.').map(|x| x.1).unwrap_or(id)
+}
+
+fn fmt_secs(x: f64) -> String {
+    let x = x.max(0.0) as u64;
+    if x >= 3600 { format!("{}h{:02}m", x / 3600, (x % 3600) / 60) } else if x >= 60 { format!("{}m{:02}s", x / 60, x % 60) } else { format!("{x}s") }
+}
+
+fn elapsed_since(iso: &str) -> Option<f64> {
+    let t = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
+    Some((chrono::Local::now().fixed_offset() - t).num_milliseconds() as f64 / 1000.0)
+}
+
+/// Rebuild the request of a recorded run (for resume / load into the form).
+pub fn request_from_record(root: &Path, rec: &J, exact_profile: bool) -> Request {
+    let p = s(rec.get("pipeline").unwrap_or(&J::Null), "path");
+    let pipeline = if Path::new(p).is_absolute() { PathBuf::from(p) } else { root.join(p) };
+    let map = |k: &str| -> indexmap::IndexMap<String, String> {
+        rec.get(k).and_then(J::as_object).map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect()).unwrap_or_default()
+    };
+    let list = |k: &str| -> Vec<String> {
+        rec.get(k).and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).map(str::to_string).collect()).unwrap_or_default()
+    };
+    let sel = map("select");
+    Request {
+        pipeline,
+        inputs: map("inputs"),
+        platform: Some(short(s(rec, "platform")).to_string()).filter(|x| !x.is_empty()),
+        profile: Some(short(if exact_profile { s(rec, "profile") } else { sel.get("profiles").map(String::as_str).unwrap_or(s(rec, "profile")) }).to_string()),
+        select: sel.iter().filter(|(k, _)| *k != "platform" && *k != "profiles").map(|(k, v)| (k.clone(), short(v).to_string())).collect(),
+        sets: list("set"),
+        enable: list("enable"),
+        preset: rec.get("preset").and_then(J::as_str).map(str::to_string),
+        name: Some(s(rec, "name").to_string()),
+        from: None,
+    }
+}
+
+impl RunsView {
+    pub fn select(&mut self, dir: PathBuf) {
+        self.selected = Some(dir);
+        self.detail = None;
+        self.last_detail = None;
+        self.last_list = None;
+        self.log_sel = None;
+        self.log_auto = true;
+        self.log_text.clear();
+        self.confirm_stop = false;
+    }
+
+    /// Open Compare with these run folders ticked (gsp-studio --compare ...).
+    pub fn start_compare(&mut self, dirs: Vec<PathBuf>) {
+        self.compare_mode = true;
+        self.compare = dirs;
+        self.last_compare = None;
+    }
+
+    fn refresh(&mut self, root: &Path) {
+        if due(&self.last_list, Duration::from_secs(1)) {
+            self.runs = runs::list(root);
+            self.last_list = Some(Instant::now());
+            if self.selected.is_none() {
+                self.selected = self.runs.first().map(|r| r.dir.clone());
+            }
+        }
+        if due(&self.last_detail, Duration::from_millis(500)) {
+            self.detail = self.selected.as_ref().and_then(|d| runs::detail(d));
+            self.last_detail = Some(Instant::now());
+            // default log: the running node, else the last node that ran
+            if self.log_sel.is_none() || self.log_auto {
+                if let Some(d) = &self.detail {
+                    let pick = d.nodes.iter().find(|(n, _)| s(n, "state") == "running")
+                        .or_else(|| d.nodes.iter().rev().find(|(_, st)| st.is_some()));
+                    let new = pick.map(|(n, _)| format!("{}/{}", s(n, "out"), s(n, "entry")));
+                    if new != self.log_sel {
+                        self.log_sel = new;
+                        self.last_log = None;
+                    }
+                }
+            }
+        }
+        if self.compare_mode && due(&self.last_compare, Duration::from_secs(2)) {
+            self.last_compare = Some(Instant::now());
+            self.compare_cache = self.compare.iter().filter_map(|d| runs::detail(d)).map(|d| {
+                let m = runs::metrics(&d);
+                (d, m)
+            }).collect();
+        }
+        if due(&self.last_log, Duration::from_millis(500)) {
+            self.last_log = Some(Instant::now());
+            self.log_text = match (&self.selected, &self.log_sel) {
+                (Some(dir), Some(sel)) => {
+                    let p = if sel == "runner" { dir.join("runner.log") } else { dir.join(format!("{sel}.log")) };
+                    runs::tail(&p, 256 * 1024)
+                }
+                _ => String::new(),
+            };
+        }
+    }
+
+    /// Returns a request when the user wants to load a run's settings into the New run form.
+    pub fn ui(&mut self, root_ui: &mut egui::Ui, sh: &mut Shared) -> Option<Request> {
+        self.refresh(&sh.root.clone());
+        let mut load = None;
+        egui::Panel::left("runlist").resizable(true).default_size(330.0).show(root_ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading("Runs");
+                ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("filter").desired_width(110.0));
+                if ui.selectable_label(self.compare_mode, "⇆ Compare").on_hover_text("Tick runs to see their scores side by side").clicked() {
+                    self.compare_mode = !self.compare_mode;
+                    if self.compare_mode && self.compare.is_empty() {
+                        self.compare.extend(self.selected.clone());
+                    }
+                    self.last_compare = None;
+                }
+            });
+            ui.separator();
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                if self.runs.is_empty() {
+                    ui.label(RichText::new("No runs yet (data/out/*/run.json).").weak());
+                }
+                let mut clicked = None;
+                for r in &self.runs {
+                    if !self.filter.is_empty() && !r.name.contains(&self.filter) {
+                        continue;
+                    }
+                    let sel = self.selected.as_ref() == Some(&r.dir);
+                    let resp = ui.horizontal(|ui| {
+                        if self.compare_mode {
+                            let mut on = self.compare.contains(&r.dir);
+                            if ui.checkbox(&mut on, "").changed() {
+                                if on { self.compare.push(r.dir.clone()) } else { self.compare.retain(|d| d != &r.dir) }
+                                self.last_compare = None;
+                            }
+                        }
+                        ui.selectable_label(sel, RichText::new(&r.name).color(style::state_color(&r.state)))
+                    }).inner;
+                    let stem = Path::new(&r.pipeline).file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+                    ui.label(RichText::new(format!("   {}  ·  {}  ·  {}", r.state, stem, r.started.get(..16).unwrap_or(&r.started).replace('T', " "))).small().weak());
+                    if resp.clicked() {
+                        clicked = Some(r.dir.clone());
+                    }
+                }
+                if let Some(d) = clicked {
+                    self.select(d);
+                }
+            });
+        });
+        egui::CentralPanel::default().show(root_ui, |ui| {
+            if self.compare_mode {
+                self.compare_ui(ui);
+                return;
+            }
+            let Some(d) = self.detail.clone() else {
+                ui.label(RichText::new("Select a run.").weak());
+                return;
+            };
+            load = self.detail_ui(ui, sh, &d);
+        });
+        load
+    }
+
+    /// Compare mode: the ticked runs' settings and headline scores side by side (best in green),
+    /// a plain-language reading of their diagnostics, and every other metric folded away.
+    fn compare_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("Compare runs");
+            ui.label(RichText::new("tick runs in the list; switch on Diagnostics in New run for the training-view and beside-the-path rows").weak());
+        });
+        if self.compare_cache.is_empty() {
+            ui.label(RichText::new("No runs ticked.").weak());
+            return;
+        }
+        let runs = &self.compare_cache;
+        let names: Vec<&str> = runs.iter().map(|(d, _)| s(&d.record, "name")).collect();
+        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+            egui::Grid::new("compare").num_columns(runs.len() + 1).striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
+                ui.label("");
+                for (d, _) in runs {
+                    ui.label(RichText::new(s(&d.record, "name")).strong().color(style::state_color(&d.state)));
+                }
+                ui.end_row();
+                let setting = |ui: &mut egui::Ui, label: &str, f: &dyn Fn(&J) -> String| {
+                    ui.label(RichText::new(label).weak());
+                    for (d, _) in runs {
+                        ui.label(f(&d.record));
+                    }
+                    ui.end_row();
+                };
+                setting(ui, "pipeline", &|r| Path::new(s(r.get("pipeline").unwrap_or(&J::Null), "path")).file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default());
+                setting(ui, "trainer", &|r| short(r.pointer("/select/trainers").and_then(J::as_str).unwrap_or("")).to_string());
+                setting(ui, "enabled", &|r| r.get("enable").and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).collect::<Vec<_>>().join(" ")).unwrap_or_default());
+                setting(ui, "set", &|r| r.get("set").and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).collect::<Vec<_>>().join(" ")).unwrap_or_default());
+                setting(ui, "started", &|r| s(r, "started").get(..16).unwrap_or("").replace('T', " "));
+                let mut group = "";
+                for (g, label, key, better) in runs::HEADLINE {
+                    let vals: Vec<Option<f64>> = runs.iter().map(|(_, m)| m.get(*key).copied()).collect();
+                    if vals.iter().all(Option::is_none) {
+                        continue;
+                    }
+                    if *g != group {
+                        group = g;
+                        ui.label(RichText::new(*g).strong());
+                        ui.end_row();
+                    }
+                    let best = match better {
+                        runs::Better::Higher => vals.iter().flatten().copied().reduce(f64::max),
+                        runs::Better::Lower => vals.iter().flatten().copied().reduce(f64::min),
+                        runs::Better::Neither => None,
+                    }.filter(|_| vals.iter().flatten().count() > 1);
+                    ui.label(format!("   {label}")).on_hover_text(*key);
+                    for v in &vals {
+                        match v {
+                            Some(x) => {
+                                let t = RichText::new(fmt_metric(key, *x)).monospace();
+                                ui.label(if Some(*x) == best { t.color(GREEN).strong() } else { t });
+                            }
+                            None => {
+                                ui.label(RichText::new("–").color(GRAY));
+                            }
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+            ui.add_space(8.0);
+            let notes: Vec<(&str, Vec<String>)> = runs.iter().zip(&names).map(|((_, m), n)| (*n, runs::diagnosis(m))).filter(|(_, d)| !d.is_empty()).collect();
+            if !notes.is_empty() {
+                ui.label(RichText::new("Reading").strong());
+                for (n, ds) in notes {
+                    for d in ds {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(n).strong());
+                            ui.label(d);
+                        });
+                    }
+                }
+            }
+            ui.add_space(8.0);
+            egui::CollapsingHeader::new("All metrics").default_open(false).show(ui, |ui| {
+                let mut keys: Vec<&String> = vec![];
+                for (_, m) in runs {
+                    for k in m.keys() {
+                        if !keys.contains(&k) {
+                            keys.push(k);
+                        }
+                    }
+                }
+                egui::Grid::new("allmetrics").num_columns(runs.len() + 1).striped(true).spacing([18.0, 2.0]).show(ui, |ui| {
+                    ui.label("");
+                    for n in &names {
+                        ui.label(RichText::new(*n).strong());
+                    }
+                    ui.end_row();
+                    for k in keys {
+                        ui.label(RichText::new(k.as_str()).monospace().weak());
+                        for (_, m) in runs {
+                            ui.label(m.get(k).map(|x| fmt_metric(k, *x)).unwrap_or_else(|| "–".into()));
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+        });
+    }
+
+    fn detail_ui(&mut self, ui: &mut egui::Ui, sh: &mut Shared, d: &RunDetail) -> Option<Request> {
+        let rec = &d.record;
+        let mut load = None;
+        ui.horizontal(|ui| {
+            ui.heading(s(rec, "name"));
+            ui.label(state_text(&d.state).size(18.0));
+            if d.state == "interrupted" {
+                ui.label(RichText::new("(runner process is gone)").color(ORANGE));
+            }
+        });
+        let started = s(rec, "started");
+        let finished = rec.get("finished").and_then(J::as_str);
+        let dur = match finished {
+            Some(f) => match (chrono::DateTime::parse_from_rfc3339(started), chrono::DateTime::parse_from_rfc3339(f)) {
+                (Ok(a), Ok(b)) => fmt_secs((b - a).num_seconds() as f64),
+                _ => String::new(),
+            },
+            None => elapsed_since(started).map(fmt_secs).unwrap_or_default(),
+        };
+        let git = rec.get("git").cloned().unwrap_or(J::Null);
+        let commit = s(&git, "commit");
+        egui::Grid::new("runinfo").num_columns(2).spacing([12.0, 2.0]).show(ui, |ui| {
+            let mut row = |k: &str, v: String| {
+                ui.label(RichText::new(k).weak());
+                ui.label(v);
+                ui.end_row();
+            };
+            row("pipeline", s(rec.get("pipeline").unwrap_or(&J::Null), "path").to_string());
+            row("platform / profile", format!("{} / {}   {}", short(s(rec, "platform")), short(s(rec, "profile")), s(rec, "gpu")));
+            let sel: Vec<String> = rec.get("select").and_then(J::as_object).map(|m| m.iter().filter(|(k, _)| *k != "platform" && *k != "profiles").map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or(""))).collect()).unwrap_or_default();
+            if !sel.is_empty() {
+                row("modules", sel.join("  "));
+            }
+            let inputs: Vec<String> = rec.get("inputs").and_then(J::as_object).map(|m| m.iter().map(|(k, v)| format!("{k}={}", rel(&sh.root, Path::new(v.as_str().unwrap_or(""))))).collect()).unwrap_or_default();
+            row("inputs", inputs.join("\n"));
+            if let Some(p) = rec.get("preset").and_then(J::as_str) {
+                row("preset", p.to_string());
+            }
+            let sets: Vec<&str> = rec.get("set").and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).collect()).unwrap_or_default();
+            if !sets.is_empty() {
+                row("set", sets.join("  "));
+            }
+            if let Some(f) = rec.get("from").and_then(J::as_str) {
+                row("resumed from", f.to_string());
+            }
+            row("git", format!("{} {}{}", s(&git, "branch"), commit.get(..8).unwrap_or(commit), if git.get("dirty") == Some(&J::Bool(true)) { " (uncommitted changes)" } else { "" }));
+            row("time", format!("{}  to  {}   ({dur})", started.replace('T', " "), finished.unwrap_or("…").replace('T', " ")));
+            row("runner", format!("{} pid {} on {}", s(rec, "runner").if_empty("bin/gsp"), rec.get("pid").map(|p| p.to_string()).unwrap_or_default(), s(rec, "host")));
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let live = d.state == "running" || d.nodes.iter().any(|(_, st)| st.as_ref().map(|st| s(st, "state") == "running").unwrap_or(false) && d.state != "cancelled");
+            if live {
+                if !self.confirm_stop {
+                    if ui.button(RichText::new("■ Stop").color(RED)).on_hover_text("SIGTERM to the runner; it stops the running step's process group").clicked() {
+                        self.confirm_stop = true;
+                    }
+                } else {
+                    ui.label(RichText::new("Stop this run? The running step loses its partial output.").color(ORANGE));
+                    if ui.button(RichText::new("Yes, stop").color(RED)).clicked() {
+                        match runs::stop(d) {
+                            Ok(m) => sh.note(m),
+                            Err(m) => sh.error(m),
+                        }
+                        self.confirm_stop = false;
+                    }
+                    if ui.button("No").clicked() {
+                        self.confirm_stop = false;
+                    }
+                }
+            }
+            if !live {
+                ui.menu_button("↻ Resume from…", |ui| {
+                    ui.label(RichText::new("Rerun from this node in the same run folder; earlier nodes' files are reused.").weak());
+                    for (n, _) in &d.nodes {
+                        let st = s(n, "state");
+                        if st == "disabled" {
+                            continue;
+                        }
+                        if ui.button(format!("{}  ({st})", s(n, "id"))).clicked() {
+                            let mut req = request_from_record(&sh.root, rec, true);
+                            req.from = Some(s(n, "id").to_string());
+                            match crate::new_run::spawn_runner(&sh.root, &req, &d.dir) {
+                                Ok(child) => {
+                                    sh.note(format!("resuming {} from {}", s(rec, "name"), s(n, "id")));
+                                    self.started.push((s(rec, "name").to_string(), child, d.dir.join("runner.log")));
+                                    self.last_detail = None;
+                                    self.log_sel = None;
+                                    self.log_auto = true;
+                                }
+                                Err(e) => sh.error(e),
+                            }
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            if ui.button("⎘ Load into New run").on_hover_text("Same pipeline, inputs, modules, preset and edits, new run name").clicked() {
+                let mut req = request_from_record(&sh.root, rec, false);
+                req.name = None;
+                load = Some(req);
+            }
+            if ui.button("📂 Open folder").clicked() {
+                let _ = std::process::Command::new("xdg-open").arg(&d.dir).spawn();
+            }
+        });
+        ui.separator();
+
+        // nodes
+        egui::Grid::new("nodes").num_columns(7).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
+            for h in ["", "node", "module", "stage", "progress", "time", "results"] {
+                ui.label(RichText::new(h).weak());
+            }
+            ui.end_row();
+            for (n, st) in &d.nodes {
+                let state = s(n, "state");
+                let key = format!("{}/{}", s(n, "out"), s(n, "entry"));
+                ui.label(state_text(state));
+                let sel = self.log_sel.as_deref() == Some(key.as_str());
+                if ui.selectable_label(sel, RichText::new(s(n, "id")).strong()).on_hover_text("show its log").clicked() {
+                    self.log_sel = Some(key.clone());
+                    self.log_auto = false;
+                    self.last_log = None;
+                }
+                ui.label(RichText::new(format!("{}:{}", s(n, "module"), s(n, "entry"))).monospace());
+                let st = st.as_ref().filter(|_| state != "disabled");
+                match st {
+                    Some(st) => {
+                        ui.label(s(st, "stage"));
+                        let p = st.get("progress").filter(|p| !p.is_null());
+                        let frac = p.and_then(|p| p.get("fraction")).and_then(J::as_f64);
+                        if state == "running" || frac.is_some() {
+                            let mut bar = match frac {
+                                Some(f) => egui::ProgressBar::new(f as f32).show_percentage(),
+                                None => egui::ProgressBar::new(0.0).animate(state == "running"),
+                            };
+                            if let Some(p) = p {
+                                let label = p.get("label").and_then(J::as_str).map(|l| format!(" {l}")).unwrap_or_default();
+                                bar = bar.text(format!("{}/{}{label}  {:.0}%", p["done"], p["total"], frac.unwrap_or(0.0) * 100.0));
+                            }
+                            ui.add(bar.desired_width(220.0));
+                        } else {
+                            ui.label("");
+                        }
+                        let secs = st.get("seconds").and_then(J::as_f64).or_else(|| (state == "running").then(|| elapsed_since(s(st, "started"))).flatten());
+                        ui.label(secs.map(fmt_secs).unwrap_or_default());
+                        let mut res: Vec<String> = st.get("metrics").and_then(J::as_object).map(|m| m.iter().map(|(k, v)| format!("{k}={v}")).collect()).unwrap_or_default();
+                        if let Some(e) = st.get("error").and_then(J::as_str) {
+                            res.push(format!("[{e}]"));
+                        }
+                        ui.label(RichText::new(res.join("  ")).color(if st.get("error").is_some_and(|e| !e.is_null()) { RED } else { ui.visuals().text_color() }));
+                    }
+                    None => {
+                        for _ in 0..4 {
+                            ui.label("");
+                        }
+                    }
+                }
+                ui.end_row();
+            }
+        });
+
+        // log
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Log").strong());
+            if let Some(sel) = &self.log_sel {
+                ui.label(RichText::new(if sel == "runner" { "runner.log".to_string() } else { format!("{sel}.log") }).monospace().weak());
+            }
+            if d.dir.join("runner.log").exists() && ui.small_button("runner.log").on_hover_text("output of the runner itself (GUI-started runs)").clicked() {
+                self.log_sel = Some("runner".into());
+                self.log_auto = false;
+                self.last_log = None;
+            }
+        });
+        let text = self.log_text.as_str();
+        egui::ScrollArea::vertical().id_salt(("log", &self.log_sel)).stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
+            if text.is_empty() {
+                ui.label(RichText::new("(empty)").color(GRAY));
+            } else {
+                ui.add(egui::TextEdit::multiline(&mut &*text).code_editor().desired_width(f32::INFINITY));
+            }
+        });
+        load
+    }
+}
+
+/// Metric value for display: shares as %, counts with thousands separators, scores to 2-3 decimals.
+fn fmt_metric(key: &str, x: f64) -> String {
+    let k = key.rsplit('.').next().unwrap_or(key);
+    if k.ends_with("_frac") || k.ends_with("ghost") || k.ends_with("ratio") {
+        format!("{:.1} %", x * 100.0)
+    } else if x.fract() == 0.0 && x.abs() >= 1000.0 {
+        let s = format!("{}", x as i64);
+        let mut out = String::new();
+        for (i, c) in s.chars().enumerate() {
+            if i > 0 && (s.len() - i) % 3 == 0 && c != '-' {
+                out.push(',');
+            }
+            out.push(c);
+        }
+        out
+    } else if k.contains("ssim") || k.contains("lpips") || k.ends_with("sharp") {
+        format!("{x:.3}")
+    } else if x.fract() == 0.0 {
+        format!("{x}")
+    } else {
+        format!("{x:.2}")
+    }
+}
+
+trait IfEmpty {
+    fn if_empty<'a>(&'a self, d: &'a str) -> &'a str;
+}
+
+impl IfEmpty for str {
+    fn if_empty<'a>(&'a self, d: &'a str) -> &'a str {
+        if self.is_empty() { d } else { self }
+    }
+}

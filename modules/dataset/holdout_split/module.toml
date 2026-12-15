@@ -1,0 +1,27 @@
+[module]
+id          = "dataset.holdout_split"
+name        = "Hold-out split"
+category    = "dataset"
+select      = "many"
+description = "Split a colmap_dataset into train / test by capture moment, so every trainer is scored on the same views."
+
+[entries.main]
+run     = "split.py"
+runtime = "gs"
+inputs  = { dataset = "colmap_dataset" }
+outputs = { train = { type = "colmap_dataset", path = "train" }, test  = { type = "colmap_dataset", path = "test" } }
+
+[params.every]
+type = "int"
+default = 8
+help = "Hold out every Nth capture moment (the first one included)."
+
+[params.group_regex]
+type = "str"
+default = '(\d+)'
+help = "Regex on the image file name; its first group is the capture moment. All images of one moment (e.g. the views of one 360 frame) go to the same side."
+
+[params.test_regex]
+type = "str"
+default = ""
+help = "Only images whose name matches go to test; the other images of held-out moments are dropped (not trained on either). Keeps the test set fixed when extra views are added (e.g. '^v[0-3]/' for four views per moment). Empty = all."

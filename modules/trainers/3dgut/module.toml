@@ -1,0 +1,47 @@
+[module]
+id          = "trainers.3dgut"
+name        = "NVIDIA 3DGUT"
+category    = "trainers"
+select      = "one"
+description = "3DGUT from nv-tlabs/3dgrut (external checkout: THREEDGRUT_DIR, set by the platform). Unscented transform: pinhole and fisheye cameras, ~2x faster than Inria at equal quality on the LiDAR capture."
+requires    = ["platform", "profiles"]
+
+[entries.main]
+run     = "train.sh"
+runtime = "grut"
+fit     = "fit.py"                 # sets max_width to the memory budget
+retries = 2
+inputs  = { dataset = "colmap_dataset", init = "point_cloud?" }
+outputs = { splat = { type = "splat_ply", path = "splat.ply" }, model = { type = "model_dir", path = "model" } }
+
+[entries.render]
+run     = "render.py"
+runtime = "grut"
+inputs  = { model = "model_dir", cameras = "colmap_dataset" }
+outputs = { renders = { type = "render_set", path = "renders" } }
+
+[params.config]
+type    = "enum"
+choices = ["colmap_3dgut", "colmap_3dgut_mcmc"]
+default = "colmap_3dgut"
+help    = "3DGRUT app config (configs/apps/<name>.yaml)."
+
+[params.iterations]
+type = "int"
+default = 30000
+help = "Training iterations (n_iterations)."
+
+[params.max_width]
+type = "int"
+default = 1600
+help = "Train at most this image width (px), via an images_<factor>/ copy. 0 = full size. Set by the profile."
+
+[params.test_split_interval]
+type = "int"
+default = 0
+help = "3DGRUT's own hold-out (every Nth image). 0 = train on all; use the dataset.holdout_split node instead."
+
+[params.extra_args]
+type = "str"
+default = ""
+help = "Hydra overrides passed verbatim, e.g. 'model.background.color=white'."

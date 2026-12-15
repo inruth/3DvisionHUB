@@ -1,0 +1,27 @@
+[module]
+id          = "platform.cuda13"
+name        = "CUDA 13"
+category    = "platform"
+select      = "one"
+description = "CUDA 13.x toolkit and the Python runtimes whose torch / rasterizer wheels were built against cu130."
+
+# Exported before every entry, in this order (later lines may use earlier ones).
+[env]
+CUDA_HOME       = "/usr/local/cuda-13.1"
+PATH            = "${CUDA_HOME}/bin:${PATH}"
+LD_LIBRARY_PATH = "${CUDA_HOME}/lib64:${LD_LIBRARY_PATH}"
+THREEDGRUT_DIR  = "${HOME}/src/3dgrut"
+
+[runtimes.gs]
+# Inria 3DGS: torch 2.x+cu130, vendor/gaussian-splatting submodules built in it, pycolmap, opencv, plyfile, scipy
+python = "${HOME}/venvs/3dgs/bin/python"
+
+[runtimes.grut]
+# NVIDIA 3DGRUT (3DGUT): built with its install_env_uv.sh; the venv must be active (slangc/nvcc JIT)
+python   = "${THREEDGRUT_DIR}/.venv/bin/python"
+activate = "${THREEDGRUT_DIR}/.venv/bin/activate"
+
+[entries.main]          # sanity check: toolkit, driver, torch build of each runtime
+run     = "check.sh"
+runtime = "system"
+outputs = {}
