@@ -10,7 +10,8 @@ trainer, …), and run them without knowing what is inside. Swap trainers (Inria
 
 ```
 3dgs-pipeline/
-├── bin/gsp                    reference runner (list / show / run / pipeline)
+├── setup.sh                   creates the Python environments, then runs bin/gsp doctor
+├── bin/gsp                    reference runner (list / show / run / pipeline / doctor)
 ├── app/                       GSP Studio (Rust desktop app) and gsp-cli (same runner in Rust)
 ├── config/
 │   ├── runtimes.toml          Python runtimes that do not depend on CUDA (ros, system)
@@ -85,6 +86,7 @@ own `prepare.py` / `render.py`.
 ## Usage
 
 ```bash
+bin/gsp doctor                                 # is this machine ready for each module?
 bin/gsp list                                   # modules by category
 bin/gsp show trainers.inria3dgs --profile rtx4060   # params after the profile is applied
 bin/gsp run platform.cuda13 --out data/out/check    # toolkit + venv sanity check
@@ -115,19 +117,22 @@ record, stopping".
 files as `bin/gsp`). `cd app && cargo build --release && ./target/release/gsp-studio`.
 See `app/README.md`.
 
-## Environment
+## Setup
 
-Linux, an NVIDIA GPU and CUDA 13 (`/usr/local/cuda-13.1` by default). The default paths
-(`~/venvs/3dgs`, `~/src/3dgrut`, `~/venvs/ros` + ROS 2 in `/opt/ros/lyrical`) are only
-placeholders: copy `config/local.example.toml` to `config/local.toml` and set yours. External
-tools: `colmap` (with `pose_prior_mapper`, `rig_configurator`, `spatial_matcher`), `ffmpeg`,
-`nvidia-smi`.
-
-The Inria rasterizer in `vendor/` must be built into the `gs` venv once:
+Needs Linux, an NVIDIA GPU with its driver, the CUDA 13 toolkit (`/usr/local/cuda-13.*`), and
+[uv](https://docs.astral.sh/uv/). Also `ffmpeg` (videos) and COLMAP 3.12 or newer (camera poses)
+on PATH, e.g. `sudo apt install ffmpeg colmap` if your distro's COLMAP is new enough.
 
 ```bash
-~/venvs/3dgs/bin/pip install vendor/gaussian-splatting/submodules/{diff-gaussian-rasterization,simple-knn,fused-ssim}
+./setup.sh            # torch + the Inria rasterizers + gsplat in ~/venvs/3dgs (Inria 3DGS, gsplat)
+./setup.sh --3dgut    # also NVIDIA 3DGUT in ~/src/3dgrut (slow: builds kaolin)
+./setup.sh --ros      # also ~/venvs/ros for ROS 2 bags (ROS 2 must be installed)
+bin/gsp doctor        # what each step needs and whether this machine has it
 ```
+
+`setup.sh` is safe to rerun. Other locations: `--venvs DIR`, `--3dgrut-dir DIR`, `--cuda DIR`;
+it writes them to `config/local.toml` (git-ignored; see `config/local.example.toml`). The app's
+**Setup** tab shows the same check as `bin/gsp doctor`, with the fix for anything missing.
 
 See `docs/MODULES.md` before adding a module.
 

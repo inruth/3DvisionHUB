@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Sets up the Python environments the modules run in, then checks the machine (bin/gsp doctor).
+#
+#   ./setup.sh              gs venv: torch (CUDA 13), the Inria rasterizers from vendor/, gsplat,
+#                           pycolmap, opencv ... (enough for video -> splat with Inria 3DGS or gsplat)
+#   ./setup.sh --3dgut      also NVIDIA 3DGUT (clones 3dgrut, runs its installer; slow: builds kaolin)
+#   ./setup.sh --ros        also the ros venv for ROS 2 bags (needs ROS 2 installed in /opt/ros)
+#   ./setup.sh --all        all of the above
+#
+# Options: --venvs DIR (default ~/venvs), --3dgrut-dir DIR (default ~/src/3dgrut),
+#          --cuda DIR (default /usr/local/cuda-13.1, else the newest /usr/local/cuda-13.*)
+# Safe to rerun: existing venvs are reused and only missing packages are installed.
+# Non-default paths are written to config/local.toml (created if missing, never overwritten).
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+
+# Versions tested together (CUDA 13, RTX 40-series)
+TORCH="torch==2.14.1 torchvision==0.29.1"
+TORCH_INDEX="https://download.pytorch.org/whl/cu130"
+GS_PACKAGES="gsplat==1.5.3 pycolmap numpy scipy opencv-python pillow plyfile tqdm joblib ninja setuptools wheel"
+GRUT_REPO="https://github.com/nv-tlabs/3dgrut.git"
+GRUT_COMMIT="dfd3d54"
+
+venvs="$HOME/venvs"; grut_dir="$HOME/src/3dgrut"; cuda=""
+do_grut=0; do_ros=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --3dgut) do_grut=1 ;;
+    --ros) do_ros=1 ;;
+    --all) do_grut=1; do_ros=1 ;;
+    --venvs) venvs="$2"; shift ;;
+    --3dgrut-dir) grut_dir="$2"; shift ;;
+    --cuda) cuda="$2"; shift ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
+  esac
+  shift
+done
+venvs="$(realpath -m "$venvs")"; grut_dir="$(realpath -m "$grut_dir")"
+
+step() { printf '\n== %s\n' "$*"; }
+fail() { printf '\nsetup: %s\n' "$*" >&2; exit 1; }
+local_lines=()   # what config/local.toml needs for non-default paths
+
+# ---- preflight
+step "Checking the basics"
+command -v nvidia-smi >/dev/null || fail "nvidia-smi not found: install the NVIDIA driver first."
+gpu="$(nvidia-smi --query-gpu=name,compute_cap --format=csv,noheader | head -1)"
+arch="$(echo "$gpu" | awk -F', ' '{print $NF}')"
+echo "GPU: $gpu"
+if [ -z "$cuda" ]; then
+  if [ -x /usr/local/cuda-13.1/bin/nvcc ]; then cuda=/usr/local/cuda-13.1
+  else cuda="$(ls -d /usr/local/cuda-13.* 2>/dev/null | sort -V | tail -1 || true)"; fi
+fi
+[ -n "$cuda" ] && [ -x "$cuda/bin/nvcc" ] || fail "CUDA 13 toolkit not found (looked for /usr/local/cuda-13.*). Install it from NVIDIA, or pass --cuda DIR."
+"$cuda/bin/nvcc" --version | tail -1
+[ "$cuda" = /usr/local/cuda-13.1 ] || local_lines+=("[env]" "CUDA_HOME = \"$cuda\"")
+command -v uv >/dev/null || fail "uv not found. Install it (https://docs.astral.sh/uv/), e.g.: curl -LsSf https://astral.sh/uv/install.sh | sh"
+for t in ffmpeg colmap; do
+  command -v $t >/dev/null || echo "note: $t not found on PATH (needed later: ffmpeg for videos, colmap for poses; see bin/gsp doctor)"
+done
+export CUDA_HOME="$cuda" PATH="$cuda/bin:$PATH" TORCH_CUDA_ARCH_LIST="$arch"
+
+# ---- gs venv
+gs="$venvs/3dgs"
+step "gs venv: $gs"
+[ -x "$gs/bin/python" ] || uv venv --python 3.12 "$gs"
+uv pip install --python "$gs/bin/python" $TORCH --index-url "$TORCH_INDEX"
+uv pip install --python "$gs/bin/python" $GS_PACKAGES
+step "Building the Inria rasterizers from vendor/ for sm_$arch (a few minutes)"
+sub="$ROOT/vendor/gaussian-splatting/submodules"
+uv pip install --python "$gs/bin/python" --no-build-isolation \
+  "$sub/diff-gaussian-rasterization" "$sub/simple-knn" "$sub/fused-ssim"
+[ "$gs" = "$HOME/venvs/3dgs" ] || local_lines+=("[runtimes.gs]" "python = \"$gs/bin/python\"")
+
+# ---- 3DGUT
+if [ "$do_grut" = 1 ]; then
+  step "3DGUT: $grut_dir"
+  if [ ! -d "$grut_dir/.git" ]; then
+    git clone "$GRUT_REPO" "$grut_dir"
+    git -C "$grut_dir" checkout -q "$GRUT_COMMIT"
+  fi
+  (cd "$grut_dir" && ./install_env_uv.sh)
+  uv pip install --python "$grut_dir/.venv/bin/python" torchmetrics
+  [ "$grut_dir" = "$HOME/src/3dgrut" ] || local_lines+=("[env]" "THREEDGRUT_DIR = \"$grut_dir\"")
+fi
+
+# ---- ros venv
+if [ "$do_ros" = 1 ]; then
+  distro="$(ls /opt/ros 2>/dev/null | sort | tail -1 || true)"
+  [ -n "$distro" ] && [ -f "/opt/ros/$distro/setup.bash" ] || fail "ROS 2 not found in /opt/ros: install it first (docs.ros.org), then rerun with --ros."
+  ros="$venvs/ros"
+  step "ros venv: $ros (ROS 2 $distro, system Python + av)"
+  [ -x "$ros/bin/python" ] || uv venv --system-site-packages --python /usr/bin/python3 "$ros"
+  uv pip install --python "$ros/bin/python" av
+  /usr/bin/python3 -c 'import cv2, scipy, yaml' 2>/dev/null \
+    || echo "note: install opencv, scipy and yaml for the system Python, e.g. sudo apt install python3-opencv python3-scipy python3-yaml"
+  [ "$ros" = "$HOME/venvs/ros" ] || local_lines+=("[runtimes.ros]" "python = \"$ros/bin/python\"")
+  [ "$distro" = lyrical ] || local_lines+=("[runtimes.ros]" "source = [\"/opt/ros/$distro/setup.bash\"]")
+fi
+
+# ---- config/local.toml for non-default paths
+if [ ${#local_lines[@]} -gt 0 ]; then
+  # merge repeated table headers: keep each table once, in first-seen order
+  merged="$(printf '%s\n' "${local_lines[@]}" | awk '/^\[/{t=$0; if(!(t in seen)){seen[t]=1; order[++n]=t}; next} {body[t]=body[t] $0 "\n"} END{for(i=1;i<=n;i++){printf "%s\n%s\n", order[i], body[order[i]]}}')"
+  if [ -e "$ROOT/config/local.toml" ]; then
+    step "config/local.toml exists; make sure it has:"
+    echo "$merged"
+  else
+    { echo "# Written by setup.sh: this machine's paths (git-ignored)."; echo; echo "$merged"; } > "$ROOT/config/local.toml"
+    step "Wrote config/local.toml"
+    cat "$ROOT/config/local.toml"
+  fi
+fi
+
+step "Checking every module (bin/gsp doctor)"
+"$ROOT/bin/gsp" doctor || true
+cat <<EOF
+
+Done. Steps marked MISSING above list what they still need.
+Start the app:   cd app && cargo build --release && ./target/release/gsp-studio
+or the runner:   bin/gsp pipeline pipelines/video_to_splat.toml --input video=<your video>
+EOF

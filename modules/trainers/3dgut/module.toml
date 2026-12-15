@@ -6,6 +6,10 @@ select      = "one"
 description = "3DGUT from nv-tlabs/3dgrut (external checkout: THREEDGRUT_DIR, set by the platform). Unscented transform: pinhole and fisheye cameras, ~2x faster than Inria at equal quality on the LiDAR capture."
 requires    = ["platform", "profiles"]
 
+[check]                  # what `gsp doctor` and GSP Studio's Setup screen verify
+imports = { grut = ["torch", "threedgrut"] }
+hint    = "./setup.sh --3dgut clones NVIDIA 3dgrut to THREEDGRUT_DIR and runs its installer."
+
 [entries.main]
 run     = "train.sh"
 runtime = "grut"

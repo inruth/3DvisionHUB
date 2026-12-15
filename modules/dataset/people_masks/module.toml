@@ -5,6 +5,10 @@ category    = "dataset"
 select      = "many"
 description = "Remove people (moving or not) from the training signal: Mask R-CNN (torchvision, COCO) person masks are cut out of each image's mask. Run before the hold-out split so test views are scored without them too."
 
+[check]                  # what `gsp doctor` and GSP Studio's Setup screen verify
+imports = { gs = ["torch", "torchvision"] }
+hint    = "./setup.sh"
+
 [entries.main]
 run     = "people.py"
 runtime = "gs"

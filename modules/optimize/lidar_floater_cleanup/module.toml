@@ -5,6 +5,10 @@ category    = "optimize"
 select      = "many"
 description = "Delete Gaussians that float in free space in front of the LiDAR surface, as seen from the training cameras. Works on any splat_ply (3DGS or exported 3DGUT), no retraining, CPU only. Needs a point cloud in the same metric frame as the cameras (true for LiDAR-posed datasets, not for plain COLMAP ones)."
 
+[check]                  # what `gsp doctor` and GSP Studio's Setup screen verify
+imports = { gs = ["plyfile", "scipy", "pycolmap", "numpy"] }
+hint    = "./setup.sh"
+
 [entries.main]
 run     = "clean_splat.py"
 runtime = "gs"

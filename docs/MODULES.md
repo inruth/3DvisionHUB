@@ -103,6 +103,24 @@ Runtimes that do not depend on CUDA (`ros`, `system`) are in `config/runtimes.to
 Machine-specific paths go in `config/local.toml` (git-ignored; copy `config/local.example.toml`),
 which overrides both.
 
+### Checking a machine
+
+`[check]` says what a module needs beyond its own files. `bin/gsp doctor`, `gsp-cli doctor` and
+GSP Studio's **Setup** tab check it on this machine:
+
+```toml
+[check]
+tools   = ["colmap"]                                   # on PATH (after the platform's [env])
+imports = { gs = ["pycolmap", "PIL"], ros = ["rclpy"] }  # importable in that runtime
+hint    = "COLMAP 3.12 or newer on PATH; pycolmap comes with ./setup.sh."   # shown when missing
+```
+
+Imports run in the runtime as an entry would (its `source` / `activate`, `PYTHONPATH` with
+`lib/`); `torch` must also see a CUDA GPU. A module is ready when every tool and import is
+there. `doctor --json` gives `gpu`, `profile` (or `profile_error`), `runtimes` (python, error)
+and `modules` (`ok`, `missing`, `hint`); the exit code is 0 only when everything is ready.
+Optional speed-ups (e.g. `fused_ssim`, which Inria falls back from) are not listed.
+
 ## What an entry script receives
 
 All values are environment variables, so entries can be written in any language:

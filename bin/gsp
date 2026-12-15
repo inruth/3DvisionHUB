@@ -24,7 +24,7 @@ Exit codes: 0 ok, 1 entry failed, 2 configuration error, 130 cancelled.
 --platform / --profile default to the pipeline's [select] table, then to: cuda13 / auto
 (auto = the profile whose [gpu] match string is in nvidia-smi's GPU name).
 """
-import argparse, datetime, hashlib, json, os, re, shlex, signal, socket, subprocess, sys, threading, time, tomllib
+import argparse, datetime, hashlib, json, os, re, shlex, shutil, signal, socket, subprocess, sys, threading, time, tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -557,6 +557,94 @@ def cmd_show(a):
         print(f'    {k:<24} = {v!r:<14} {m["params"][k].get("help", "")}')
 
 
+# Run inside each runtime by `doctor`: try every import, print one marked JSON line (ROS setup may print too).
+DOCTOR_PROBE = """import importlib, json, sys
+r = {}
+for n in sys.argv[1:]:
+    try:
+        m = importlib.import_module(n)
+        r[n] = None if n != 'torch' or m.cuda.is_available() else 'installed, but sees no CUDA GPU'
+    except BaseException as e:
+        r[n] = (type(e).__name__ + ': ' + str(e))[:200]
+print('@@gsp-doctor ' + json.dumps(r))
+"""
+
+
+def doctor(mods, platform, profile):
+    """What every module declares in [check] (tools on PATH, imports per runtime), checked on this
+    machine. Same result as gsp_core::doctor (docs/MODULES.md, "Checking a machine")."""
+    gpu = gpu_name()
+    res = {'gpu': gpu or None, 'profile': None, 'profile_error': None, 'runtimes': {}, 'modules': {}}
+    profiles = [m for mid, m in mods.items() if mid.startswith('profiles.')]
+    if profile == 'auto':
+        hit = [m for m in profiles if m.get('gpu', {}).get('match') and m['gpu']['match'] in gpu]
+        if hit:
+            res['profile'] = hit[0]['module']['id']
+        else:
+            res['profile_error'] = f'no GPU profile matches "{gpu}"' if gpu else 'no NVIDIA GPU found (nvidia-smi)'
+    else:
+        res['profile'] = module(mods, profile, 'profiles')['module']['id']
+    ctx = Context(mods, platform, res['profile'] or profiles[0]['module']['id'])
+    path = ctx.env.get('PATH', '')
+    want = {}
+    for m in mods.values():
+        for rt, names in m.get('check', {}).get('imports', {}).items():
+            want.setdefault(rt, [])
+            want[rt] += [n for n in names if n not in want[rt]]
+    found = {}
+    for rt, names in want.items():
+        r = ctx.runtimes.get(rt)
+        info = {'python': r['python'] if r else None, 'error': None}
+        if not r:
+            info['error'] = f'runtime {rt!r} is not defined (config/runtimes.toml, platform module, config/local.toml)'
+        elif not shutil.which(r['python'], path=path):
+            info['error'] = f'{r["python"]} not found'
+        else:
+            pre = ''.join(f'source {shlex.quote(x)}; ' for x in r.get('source', []))
+            if r.get('activate'):
+                pre += f'source {shlex.quote(r["activate"])}; '
+            env = dict(ctx.env)
+            env['PYTHONPATH'] = os.pathsep.join(x for x in (str(ROOT / 'lib'), env.get('PYTHONPATH')) if x)
+            cmd = pre + f'exec {shlex.quote(r["python"])} -c {shlex.quote(DOCTOR_PROBE)} ' + ' '.join(map(shlex.quote, names))
+            try:
+                out = subprocess.run(['bash', '-c', cmd], env=env, capture_output=True, text=True, timeout=300).stdout
+                line = next((x for x in out.splitlines() if x.startswith('@@gsp-doctor ')), None)
+                if line is None:
+                    info['error'] = 'python did not start (see: ' + (out.strip().splitlines() or ['no output'])[-1][:160] + ')'
+                else:
+                    found[rt] = json.loads(line[len('@@gsp-doctor '):])
+            except subprocess.TimeoutExpired:
+                info['error'] = 'import check timed out'
+        res['runtimes'][rt] = info
+    for mid, m in mods.items():
+        c = m.get('check', {})
+        missing = [f'tool {t}' for t in c.get('tools', []) if not shutil.which(t, path=path)]
+        for rt, names in c.get('imports', {}).items():
+            if res['runtimes'][rt]['error']:
+                missing.append(f'{rt} runtime: {res["runtimes"][rt]["error"]}')
+            else:
+                missing += [f'{rt}: {n} ({found[rt][n]})' for n in names if found[rt][n]]
+        res['modules'][mid] = {'ok': not missing, 'missing': missing, 'hint': c.get('hint', '')}
+    return res
+
+
+def cmd_doctor(a):
+    res = doctor(all_modules(), a.platform, a.profile)
+    if a.json:
+        print(json.dumps(res, indent=1))
+    else:
+        print(f'GPU      {res["gpu"] or "none"}  ->  ' + (res['profile'] or f'NOT OK: {res["profile_error"]}'))
+        for rt, info in res['runtimes'].items():
+            print(f'runtime  {rt:<6} {info["python"] or "-"}' + (f'  NOT OK: {info["error"]}' if info['error'] else ''))
+        for mid, r in res['modules'].items():
+            print(f'{"ok     " if r["ok"] else "MISSING"}  {mid}' + ('' if r['ok'] else '  ' + '; '.join(r['missing'])))
+            if not r['ok'] and r['hint']:
+                print(f'         fix: {r["hint"]}')
+        n = sum(r['ok'] for r in res['modules'].values())
+        print(f'{n} of {len(res["modules"])} modules ready.')
+    sys.exit(0 if all(r['ok'] for r in res['modules'].values()) and not res['profile_error'] else 1)
+
+
 def cmd_run(a):
     mods = all_modules()
     ctx = Context(mods, a.platform, a.profile)
@@ -755,6 +843,9 @@ def main():
             s.add_argument('--set', action='append', metavar='PARAM=VALUE')
             s.add_argument('--dry-run', action='store_true')
             s.add_argument('--preset', help='pipelines/presets/<name>.toml')
+    s = sub.add_parser('doctor', help='check this machine against every module\'s [check]'); s.set_defaults(fn=cmd_doctor)
+    s.add_argument('--platform', default='cuda13'); s.add_argument('--profile', default='auto')
+    s.add_argument('--json', action='store_true')
     s = sub.add_parser('status'); s.set_defaults(fn=cmd_status)
     s.add_argument('run', nargs='?', help='data/out/<run> (default: newest run)')
     s = sub.add_parser('pipeline'); s.set_defaults(fn=cmd_pipeline)

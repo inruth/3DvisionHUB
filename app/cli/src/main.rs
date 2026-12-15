@@ -8,6 +8,7 @@
 //!   gsp-cli pipeline <file.toml> [--input N=PATH]... [--platform P] [--profile P] [--select CAT=MOD]...
 //!           [--set NODE.P=V]... [--enable NODE]... [--preset X] [--name RUN] [--from NODE] [--dry-run]
 //!   gsp-cli status [data/out/<run>]
+//!   gsp-cli doctor [--platform P] [--profile P] [--json]
 //!
 //! Exit codes: 0 ok, 1 an entry failed, 2 configuration error, 130 cancelled.
 use gsp_core::plan::{self, Request};
@@ -91,7 +92,7 @@ fn root() -> PathBuf {
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
     let Some(cmd) = argv.get(1).cloned() else {
-        eprintln!("usage: gsp-cli list | show | run | pipeline | status   (see source header)");
+        eprintln!("usage: gsp-cli list | show | run | pipeline | status | doctor   (see source header)");
         std::process::exit(2)
     };
     unsafe {
@@ -106,6 +107,7 @@ fn main() {
         "run" => cmd_run(&root, Args::parse(rest, &["dry-run"])),
         "pipeline" => cmd_pipeline(&root, Args::parse(rest, &["dry-run"]), &argv),
         "status" => cmd_status(&root, Args::parse(rest, &[])),
+        "doctor" => cmd_doctor(&root, Args::parse(rest, &["json"])),
         other => die(format!("unknown command {other:?}")),
     }
 }
@@ -137,6 +139,17 @@ fn cmd_show(root: &Path, a: Args) {
     for (k, (v, src)) in &r {
         println!("    {k:<24} = {:<14} [{}] {}", v.py_str(), src.label(), m.params[k].help);
     }
+}
+
+fn cmd_doctor(root: &Path, a: Args) {
+    let mods = Modules::load(root).or_die();
+    let r = gsp_core::doctor::check(&mods, &a.one("platform").unwrap_or("cuda13".into()), &a.one("profile").unwrap_or("auto".into())).or_die();
+    if a.flag("json") {
+        println!("{}", serde_json::to_string_pretty(&r).unwrap());
+    } else {
+        print!("{}", r.text());
+    }
+    std::process::exit(if r.all_ok() { 0 } else { 1 })
 }
 
 fn exit_for(state: &str) -> i32 {

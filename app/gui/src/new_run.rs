@@ -303,6 +303,22 @@ impl NewRun {
                         short(&p.ctx.profile.id),
                         rel(&sh.root, &p.run_dir)
                     )).color(style::GREEN));
+                    // steps of this plan that the machine check found not ready (Setup tab)
+                    let d = sh.doctor.lock().unwrap();
+                    if let Some(r) = &d.report {
+                        let mut bad: Vec<String> = vec![];
+                        for n in p.nodes.iter().filter(|n| n.job.is_some()) {
+                            if let Some(m) = r.modules.get(&n.module).filter(|m| !m.ok) {
+                                let x = format!("{} ({})", n.module, m.missing.first().cloned().unwrap_or_default());
+                                if !bad.contains(&x) {
+                                    bad.push(x);
+                                }
+                            }
+                        }
+                        if !bad.is_empty() {
+                            ui.colored_label(ORANGE, format!("⚠ not set up on this machine: {}. See the Setup tab.", bad.join(", ")));
+                        }
+                    }
                 }
                 None => {}
             }

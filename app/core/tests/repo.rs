@@ -117,3 +117,58 @@ fn local_overlay() {
     assert!(Modules::load(&t).unwrap_err().0.contains("already defined"));
     std::fs::remove_dir_all(&t).unwrap();
 }
+
+#[test]
+fn doctor_reports_missing_pieces() {
+    let t = std::env::temp_dir().join(format!("gsp_core_test_doctor_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&t);
+    let r = root();
+    for m in ["platform/cuda13", "profiles/rtx4060"] {
+        let d = t.join("modules").join(m);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut s = std::fs::read_to_string(r.join("modules").join(m).join("module.toml")).unwrap();
+        if let Some(i) = s.find("[check]") {
+            let j = s[i..].find("\n\n").map(|j| i + j + 2).unwrap();
+            s.replace_range(i..j, "");
+        }
+        std::fs::write(d.join("module.toml"), s).unwrap();
+    }
+    let d = t.join("modules/eval/probe");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("module.toml"), r#"[module]
+id = "eval.probe"
+name = "probe"
+category = "eval"
+select = "many"
+
+[check]
+tools   = ["sh", "gsp-no-such-tool"]
+imports = { system = ["json", "gsp_no_such_module"], gs = ["json"] }
+hint    = "install it"
+
+[entries.main]
+run = "x.sh"
+runtime = "system"
+"#).unwrap();
+    std::fs::create_dir_all(t.join("pipelines")).unwrap();
+    std::fs::create_dir_all(t.join("config")).unwrap();
+    std::fs::write(t.join("config/runtimes.toml"), "[runtimes.system]\npython = \"python3\"\n").unwrap();
+    std::fs::write(t.join("config/local.toml"), "[runtimes.gs]\npython = \"/nonexistent/python\"\n").unwrap();
+    let mods = Modules::load(&t).unwrap();
+
+    let rep = gsp_core::doctor::check_with_gpu(&mods, "cuda13", "auto", &|| "NVIDIA GeForce RTX 3060".into()).unwrap();
+    assert_eq!(rep.profile, None);
+    assert!(rep.profile_error.as_deref().unwrap().contains("RTX 3060"));
+    assert!(rep.modules["platform.cuda13"].ok && rep.modules["profiles.rtx4060"].ok);
+    let p = &rep.modules["eval.probe"];
+    assert!(!p.ok && p.hint == "install it");
+    assert_eq!(p.missing[0], "tool gsp-no-such-tool");
+    assert!(p.missing.iter().any(|m| m.starts_with("system: gsp_no_such_module (ModuleNotFoundError")), "{:?}", p.missing);
+    assert!(p.missing.iter().any(|m| m == "gs runtime: /nonexistent/python not found"), "{:?}", p.missing);
+    assert_eq!(p.missing.len(), 3, "{:?}", p.missing);
+    assert!(!rep.all_ok() && rep.text().contains("2 of 3 modules ready."));
+
+    let rep = gsp_core::doctor::check_with_gpu(&mods, "cuda13", "auto", &|| "NVIDIA GeForce RTX 4060 Laptop GPU".into()).unwrap();
+    assert_eq!(rep.profile.as_deref(), Some("profiles.rtx4060"));
+    std::fs::remove_dir_all(&t).unwrap();
+}

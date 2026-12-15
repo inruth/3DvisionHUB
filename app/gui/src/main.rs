@@ -12,6 +12,7 @@
 mod modules_view;
 mod new_run;
 mod runs_view;
+mod setup_view;
 mod style;
 
 use gsp_core::{manifest, util, Modules};
@@ -46,8 +47,10 @@ fn main() -> eframe::Result {
             st.runs.start_compare(compare);
             st.tab = Tab::Runs;
         }
-        if std::env::var("GSP_STUDIO_TAB").as_deref() == Ok("new") {
-            st.tab = Tab::NewRun;
+        match std::env::var("GSP_STUDIO_TAB").as_deref() {
+            Ok("new") => st.tab = Tab::NewRun,
+            Ok("setup") => st.tab = Tab::Setup,
+            _ => {}
         }
         Ok(Box::new(st))
     }))
@@ -58,6 +61,7 @@ enum Tab {
     NewRun,
     Runs,
     Modules,
+    Setup,
 }
 
 pub struct Shared {
@@ -66,6 +70,8 @@ pub struct Shared {
     pub load_error: Option<String>,
     /// nvidia-smi GPU name, filled by a background thread at startup
     pub gpu: Arc<Mutex<Option<String>>>,
+    /// machine check (Setup tab), run in the background at startup
+    pub doctor: setup_view::Doctor,
     /// one-line feedback shown in the top bar
     pub message: Option<(String, bool)>,
 }
@@ -89,16 +95,19 @@ struct Studio {
     runs: runs_view::RunsView,
     modules: modules_view::ModulesView,
     frames: u32,
+    /// the first finished check may open Setup (once, only for a fresh repo)
+    setup_shown: bool,
 }
 
 impl Studio {
-    /// GSP_STUDIO_SCREENSHOT=<file.ppm>: write the window to a PPM after a few frames and quit
+    /// GSP_STUDIO_SCREENSHOT=<file.ppm>: write the window to a PPM after GSP_STUDIO_SCREENSHOT_FRAME
+    /// frames (default 20) and quit; GSP_STUDIO_TAB=new|setup picks the tab
     /// (docs and checks without a desktop screenshot tool).
     fn screenshot(&mut self, ctx: &eframe::egui::Context) {
         use eframe::egui;
         let Ok(path) = std::env::var("GSP_STUDIO_SCREENSHOT") else { return };
         self.frames += 1;
-        if self.frames == 20 {
+        if self.frames == std::env::var("GSP_STUDIO_SCREENSHOT_FRAME").ok().and_then(|f| f.parse().ok()).unwrap_or(20) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
         let shot = ctx.input(|i| {
@@ -127,17 +136,19 @@ impl Studio {
             let gpu = Arc::new(Mutex::new(None));
             let g = gpu.clone();
             std::thread::spawn(move || *g.lock().unwrap() = Some(util::gpu_name()));
-            Shared { root, mods, load_error, gpu, message: None }
+            Shared { root, mods, load_error, gpu, doctor: Default::default(), message: None }
         });
         let mut s = Studio {
             new_run: new_run::NewRun::default(),
             runs: runs_view::RunsView::default(),
             modules: modules_view::ModulesView::default(),
             frames: 0,
+            setup_shown: false,
             tab: Tab::NewRun,
             shared,
         };
         if let Some(sh) = &s.shared {
+            setup_view::start(sh);
             s.new_run.init(sh);
             if !gsp_core::runs::list(&sh.root).is_empty() {
                 s.tab = Tab::Runs;
@@ -157,6 +168,7 @@ impl Studio {
             Err(e) => sh.load_error = Some(e.0),
         }
         self.new_run.init(sh);
+        setup_view::start(sh);
     }
 }
 
@@ -180,6 +192,10 @@ impl eframe::App for Studio {
                     if ui.selectable_label(self.tab == t, egui::RichText::new(label).size(15.0)).clicked() {
                         self.tab = t;
                     }
+                }
+                if ui.selectable_label(self.tab == Tab::Setup, setup_view::tab_label(sh).size(15.0))
+                    .on_hover_text("What this machine has of what each step needs").clicked() {
+                    self.tab = Tab::Setup;
                 }
                 ui.separator();
                 if ui.button("⟳ Reload").on_hover_text("Re-read module.toml files, pipelines and presets").clicked() {
@@ -217,6 +233,16 @@ impl eframe::App for Studio {
             self.reload();
         }
         let sh = self.shared.as_mut().unwrap();
+        if !self.setup_shown {
+            let d = sh.doctor.lock().unwrap();
+            if let Some(r) = &d.report {
+                self.setup_shown = true;
+                let fresh = gsp_core::runs::list(&sh.root).is_empty();
+                if fresh && !r.all_ok() && self.tab == Tab::NewRun && std::env::var("GSP_STUDIO_TAB").is_err() {
+                    self.tab = Tab::Setup;
+                }
+            }
+        }
         match self.tab {
             Tab::NewRun => {
                 if let Some(started) = self.new_run.ui(ui, sh) {
@@ -231,13 +257,15 @@ impl eframe::App for Studio {
                 }
             }
             Tab::Modules => self.modules.ui(ui, sh),
+            Tab::Setup => setup_view::ui(ui, sh),
         }
         for (name, child, log) in self.runs.started.drain(..) {
             self.new_run.adopt(name, child, log);
         }
         self.new_run.reap(sh);
+        let checking = sh.doctor.lock().unwrap().running;
         self.screenshot(ui.ctx());
-        let busy = self.tab == Tab::Runs || self.new_run.has_children();
+        let busy = self.tab == Tab::Runs || self.new_run.has_children() || checking;
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(if busy { 500 } else { 2000 }));
     }
 }

@@ -67,6 +67,10 @@ Linux only, built against this machine's glibc (listed in `VERSION`); older dist
 
 ## Screens
 
+- **Setup**: what each step needs on this machine (`gsp-cli doctor`): GPU and profile, the Python
+  environments, then every module with ✔ or what is missing and how to fix it. Checked in the
+  background at startup; the tab shows ⚠ and a count when something is missing, and a fresh repo
+  (no runs yet) opens on it. New run warns when the plan uses a step that is not set up.
 - **New run**: *What to make*: **From** (the recording: video file, LiDAR + IMU + 360 camera bag,
   camera + IMU + GPS bag) → **To** (splat) → **Setup** (the camera or rig: a pipeline, or a pipeline
   with a camera preset, e.g. GoPro Wide under Video file). The lists

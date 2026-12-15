@@ -6,6 +6,10 @@ select      = "one"
 description = "graphdeco-inria/gaussian-splatting (vendor/gaussian-splatting, CUDA 13 patched rasterizer). Pinhole cameras only."
 requires    = ["platform", "profiles"]
 
+[check]                  # what `gsp doctor` and GSP Studio's Setup screen verify
+imports = { gs = ["torch", "diff_gaussian_rasterization", "simple_knn", "plyfile", "PIL", "tqdm", "joblib"] }
+hint    = "./setup.sh builds the rasterizers in vendor/ into the gs venv."
+
 [entries.main]
 run     = "train.sh"
 runtime = "gs"

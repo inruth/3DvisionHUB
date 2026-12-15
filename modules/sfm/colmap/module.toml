@@ -5,6 +5,11 @@ category    = "sfm"
 select      = "one"
 description = "Features, matching, mapping, best sub-model, undistortion (images and masks) into a colmap_dataset."
 
+[check]                  # what `gsp doctor` and GSP Studio's Setup screen verify
+tools   = ["colmap"]
+imports = { gs = ["pycolmap", "PIL"] }
+hint    = "COLMAP 3.12 or newer on PATH (distro package or built from source); pycolmap comes with ./setup.sh."
+
 [entries.main]
 run     = "sfm.py"
 runtime = "gs"            # pycolmap for model selection; the colmap CLI does the work

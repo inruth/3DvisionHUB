@@ -5,6 +5,11 @@ category    = "ingest"
 select      = "one"
 description = "Extract frames from any video ffmpeg can read, optionally keeping the sharpest of every N candidates."
 
+[check]                  # what `gsp doctor` and GSP Studio's Setup screen verify
+tools   = ["ffmpeg"]
+imports = { gs = ["cv2", "numpy"] }
+hint    = "sudo apt install ffmpeg; opencv comes with ./setup.sh."
+
 [entries.main]
 run     = "extract.sh"
 runtime = "gs"            # opencv for the sharpness pick

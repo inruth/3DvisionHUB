@@ -6,6 +6,7 @@
 //! Nothing here depends on a GUI; `gsp-cli` and `gsp-studio` are thin layers on top.
 
 pub mod context;
+pub mod doctor;
 pub mod exec;
 pub mod kinds;
 pub mod machine;

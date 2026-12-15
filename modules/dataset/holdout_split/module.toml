@@ -5,6 +5,10 @@ category    = "dataset"
 select      = "many"
 description = "Split a colmap_dataset into train / test by capture moment, so every trainer is scored on the same views."
 
+[check]                  # what `gsp doctor` and GSP Studio's Setup screen verify
+imports = { gs = ["pycolmap", "numpy"] }
+hint    = "./setup.sh"
+
 [entries.main]
 run     = "split.py"
 runtime = "gs"

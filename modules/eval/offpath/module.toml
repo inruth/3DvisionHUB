@@ -5,6 +5,10 @@ category    = "eval"
 select      = "many"
 description = "Score a splat from viewpoints beside the capture path, where held-out PSNR is blind (floaters, haze, smears). Each test photo's camera is moved by the offsets; the photo is re-projected into the moved view through the LiDAR map (occlusion-checked) and the render is scored against it. Also reports on-path (offset 0) on the same pixels, depth ghosts and sharpness. Works on any splat_ply; needs a point cloud in the cameras' metric frame (LiDAR-posed datasets)."
 
+[check]                  # what `gsp doctor` and GSP Studio's Setup screen verify
+imports = { gs = ["torch", "gsplat", "plyfile", "scipy", "pycolmap"] }
+hint    = "./setup.sh"
+
 [entries.main]
 run     = "offpath.py"
 runtime = "gs"              # gsplat rasterizer, torch, scipy
