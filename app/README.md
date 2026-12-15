@@ -15,7 +15,7 @@ repository's GitHub Releases. It is the whole repo at that version plus `bin/gsp
 `bin/gsp-cli`, built on Ubuntu 22.04 (runs on glibc 2.35 or newer):
 
 ```bash
-tar xzf gsp-studio-0.2.0-linux-x86_64.tar.gz && cd gsp-studio-0.2.0-linux-x86_64
+tar xzf gsp-studio-0.3.0-linux-x86_64.tar.gz && cd gsp-studio-0.3.0-linux-x86_64
 ./setup.sh             # Python environments
 bin/gsp-studio         # finds the modules next to it; no GSP_ROOT needed
 ```
@@ -41,7 +41,7 @@ paths), so it is not in the repo.
 Bump `[workspace.package] version` in `Cargo.toml`, commit, then push a tag with that version:
 
 ```bash
-git tag -a v0.2.0 -m "GSP Studio 0.2.0" && git push origin v0.2.0
+git tag -a v0.3.0 -m "GSP Studio 0.3.0" && git push origin v0.3.0
 ```
 
 `.github/workflows/release.yml` checks the tag matches `Cargo.toml`, runs `app/release.sh` in an
@@ -84,12 +84,18 @@ push and pull request the same way, and checks that `bin/gsp` and `gsp-cli` plan
   camera + IMU + GPS bag) → **To** (splat) → **Setup** (the camera or rig: a pipeline, or a pipeline
   with a camera preset, e.g. GoPro Wide under Video file). The lists
   come from the `[menu]` tables of `pipelines/*.toml` and `pipelines/presets/*.toml` (and the same
-  folders under `local/`), so a new rig or camera shows up by adding its file. Then external inputs (text or pick from `data/in`); platform;
-  GPU profile (`auto` shows which profile matches this GPU); one module per slot (e.g. trainer);
-  reconstruction options; optional nodes (checkbox); per-node params with source labels and *reset*. Switching the
-  trainer drops edits of params the new trainer does not have.
-- **Runs**: list with state; per run: settings, git commit, GPU, timing; node table with state,
-  stage, progress bar, time, metrics, errors; log of the running (or a clicked) node.
+  folders under `local/`), so a new rig or camera shows up by adding its file. Then external inputs
+  (type a path, *Choose file…* / *Choose folder…* with the desktop's own dialog through `zenity`
+  or `kdialog`, or pick from `data/in`); platform; GPU profile (preselected for this GPU, with the
+  reason); one module per slot (e.g. trainer); reconstruction options. **Advanced** (folded, opens
+  by itself when something in it is edited): optional nodes (checkbox) and per-node params with
+  source labels and *reset*. Switching the trainer drops edits of params the new trainer does not have.
+- **Runs**: list with state; per run: settings, git commit, GPU, timing; the splats it made, each
+  with **Open in SuperSplat**, *Show file* and *copy path*; node table with state, stage, progress
+  bar, time, metrics, errors; log of the running (or a clicked) node. *Open in SuperSplat* serves
+  that one file from 127.0.0.1 (random port, this machine only, while the app is open) and opens
+  `https://superspl.at/editor?load=<that URL>` in the default browser. Chrome may ask once to let
+  the page reach this computer; if a browser blocks it, drag the file from *Show file* into the page.
 - **Compare** (in Runs, *⇆ Compare*): tick runs in the list; their settings and headline scores
   side by side, best value per row in green: held-out PSNR / SSIM / LPIPS, training-view PSNR,
   beside-the-path PSNR and ghost share before and after cleanup, SfM images registered, map and

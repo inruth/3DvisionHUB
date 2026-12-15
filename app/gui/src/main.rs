@@ -11,9 +11,11 @@
 //! stops a run; this app only reads run.json / status.json and signals the runner to stop.
 mod modules_view;
 mod new_run;
+mod pick;
 mod runs_view;
 mod setup_view;
 mod style;
+mod viewer;
 
 use gsp_core::{manifest, util, Modules};
 use std::path::PathBuf;
@@ -50,7 +52,12 @@ fn main() -> eframe::Result {
         match std::env::var("GSP_STUDIO_TAB").as_deref() {
             Ok("new") => st.tab = Tab::NewRun,
             Ok("setup") => st.tab = Tab::Setup,
+            Ok("runs") => st.tab = Tab::Runs,
             _ => {}
+        }
+        if let Ok(d) = std::env::var("GSP_STUDIO_RUN") {
+            st.runs.select(PathBuf::from(d));
+            st.tab = Tab::Runs;
         }
         Ok(Box::new(st))
     }))
@@ -105,7 +112,8 @@ struct Studio {
 
 impl Studio {
     /// GSP_STUDIO_SCREENSHOT=<file.ppm>: write the window to a PPM after GSP_STUDIO_SCREENSHOT_FRAME
-    /// frames (default 20) and quit; GSP_STUDIO_TAB=new|setup picks the tab
+    /// frames (default 20) and quit; GSP_STUDIO_TAB=new|setup|runs picks the tab, GSP_STUDIO_RUN=<run dir>
+    /// opens that run
     /// (docs and checks without a desktop screenshot tool).
     fn screenshot(&mut self, ctx: &eframe::egui::Context) {
         use eframe::egui;

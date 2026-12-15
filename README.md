@@ -6,6 +6,25 @@ desktop app in `app/`) can list them, let you pick one per category (CUDA versio
 trainer, …), and run them without knowing what is inside. Swap trainers (Inria 3DGS, NVIDIA
 3DGUT, gsplat) on the same data, and add your own sensor rig without touching the rest.
 
+## Quick start
+
+You need Linux with an NVIDIA GPU (8 GB or more works best), its driver, and the CUDA 13 toolkit. No Rust
+and no 3DGS background needed.
+
+1. Download `gsp-studio-<version>-linux-x86_64.tar.gz` from
+   [Releases](https://github.com/inruth/3DvisionHUB/releases) and unpack it.
+2. In that folder run `./setup.sh`. It installs the Python environments (a few GB of
+   downloads the first time) and ends with a check of what is ready.
+3. Start the app: `bin/gsp-studio` (or `app/desktop/install.sh` once, for an app-menu icon).
+4. **New run**: From *Video file*, To *Splat*, *Choose file…* for your video, **Start run**.
+   Walk slowly around the subject while filming; 1-3 minutes of video is plenty.
+5. **Runs** shows each step's progress and log. When it is done, **Open in SuperSplat** shows
+   the result in your browser.
+
+The **Setup** tab says what is missing on this machine and how to fix it. The GPU profile is
+picked from your card's memory; the trainer, camera preset and the options under *Advanced*
+can stay as they are for a first run.
+
 ## Layout
 
 ```

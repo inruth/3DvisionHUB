@@ -436,6 +436,56 @@ impl RunsView {
                 let _ = std::process::Command::new("xdg-open").arg(&d.dir).spawn();
             }
         });
+
+        // the splats this run made (trainer and cleanup outputs of type splat_ply), newest step last
+        let splats: Vec<(String, PathBuf)> = d
+            .nodes
+            .iter()
+            .filter(|(n, _)| matches!(s(n, "state"), "ok" | "reused"))
+            .flat_map(|(n, _)| {
+                let out = d.dir.join(s(n, "out"));
+                sh.mods
+                    .map
+                    .get(s(n, "module"))
+                    .and_then(|m| m.entries.get(s(n, "entry")))
+                    .map(|e| e.outputs.values().filter(|o| o.kind == "splat_ply").map(|o| out.join(&o.path)).collect::<Vec<_>>())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|p| p.is_file())
+                    .map(|p| (s(n, "id").to_string(), p))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        if !splats.is_empty() {
+            ui.add_space(4.0);
+            egui::Grid::new("splats").num_columns(4).spacing([10.0, 4.0]).show(ui, |ui| {
+                for (node, p) in &splats {
+                    let mb = p.metadata().map(|m| m.len() as f64 / 1e6).unwrap_or(0.0);
+                    ui.label(RichText::new(format!("splat from {node}")).strong());
+                    ui.label(RichText::new(format!("{}  ({mb:.0} MB)", rel(&sh.root, p))).monospace().weak());
+                    if ui
+                        .button("Open in SuperSplat")
+                        .on_hover_text("Opens the SuperSplat web viewer in your browser with this file (served from this computer only). If the browser blocks it, use Show file and drag the .ply into the page.")
+                        .clicked()
+                    {
+                        match crate::viewer::open_in_supersplat(p) {
+                            Ok(()) => sh.note(format!("opening {} in SuperSplat ({})", rel(&sh.root, p), crate::viewer::EDITOR)),
+                            Err(e) => sh.error(e),
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Show file").clicked() {
+                            crate::viewer::show_in_folder(p);
+                        }
+                        if ui.small_button("copy path").clicked() {
+                            ui.ctx().copy_text(p.display().to_string());
+                            sh.note("path copied");
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
+        }
         ui.separator();
 
         // nodes

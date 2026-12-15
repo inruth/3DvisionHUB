@@ -50,6 +50,8 @@ pub struct NewRun {
     /// the profile is the one the GPU gets (not picked by hand), so follow the GPU when it is detected
     profile_from_gpu: bool,
     data_in: Vec<String>,
+    /// an open file or folder dialog for one input
+    picking: Option<crate::pick::Picking>,
     children: Vec<(String, Child, PathBuf)>,
 }
 
@@ -434,6 +436,15 @@ impl NewRun {
 
         ui.add_space(8.0);
         ui.heading("Inputs");
+        if let Some(r) = self.picking.as_ref().and_then(|p| p.poll()) {
+            let key = self.picking.take().map(|p| p.key).unwrap_or_default();
+            if let Some(path) = r {
+                self.inputs.insert(key, rel(&sh.root, &path));
+                changed = true;
+            }
+        }
+        let mut want_pick: Option<(String, bool, String)> = None;
+        let picking = self.picking.as_ref().map(|p| p.key.clone());
         egui::Grid::new("inputs").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
             for (name, spec) in &pl.inputs {
                 ui.label(RichText::new(name).strong()).on_hover_text(&spec.help);
@@ -443,7 +454,15 @@ impl NewRun {
                     if ui.add(egui::TextEdit::singleline(v).desired_width(520.0).hint_text(&spec.help)).changed() {
                         changed = true;
                     }
-                    ui.menu_button("data/in …", |ui| {
+                    if crate::pick::tool().is_some() {
+                        let folder = crate::pick::is_folder_kind(&spec.kind);
+                        let open = picking.as_deref() == Some(name.as_str());
+                        let b = ui.add_enabled(picking.is_none(), egui::Button::new(if open { "choosing…" } else if folder { "Choose folder…" } else { "Choose file…" }));
+                        if b.on_hover_text(&spec.help).clicked() {
+                            want_pick = Some((name.clone(), folder, format!("{name}: {}", spec.help)));
+                        }
+                    }
+                    ui.menu_button("data/in", |ui| {
                         if self.data_in.is_empty() {
                             ui.label("data/in is empty");
                         }
@@ -467,6 +486,11 @@ impl NewRun {
                 ui.end_row();
             }
         });
+        if let Some((key, folder, title)) = want_pick {
+            let cur = self.inputs.get(&key).map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| sh.root.join(gsp_core::util::expand_user(v)));
+            let start = cur.and_then(|p| if p.is_dir() { Some(p) } else { p.parent().map(Path::to_path_buf) }).filter(|p| p.is_dir()).unwrap_or_else(|| sh.root.join("data/in"));
+            self.picking = crate::pick::start(ui.ctx(), &key, folder, &title, &start);
+        }
 
         ui.add_space(8.0);
         ui.heading("Platform and GPU");
@@ -605,8 +629,10 @@ impl NewRun {
         }
 
         ui.add_space(8.0);
-        ui.heading("Nodes");
-        ui.label(RichText::new("Values show where they come from: default < profile < pipeline < preset < set (your edit).").weak());
+        let nedits: usize = self.sets.values().map(|m| m.len()).sum();
+        let title = if nedits > 0 { format!("Advanced: every step and its parameters   ({nedits} edited)") } else { "Advanced: every step and its parameters".to_string() };
+        egui::CollapsingHeader::new(RichText::new(title).heading()).id_salt("advanced").default_open(nedits > 0).show(ui, |ui| {
+        ui.label(RichText::new("Not needed for a first run: the choices above set these. Values show where they come from: default < profile < pipeline < preset < set (your edit).").weak());
         let plan_nodes = match &self.plan {
             Some(Ok(p)) => Some(p.nodes.clone()),
             _ => self.last_good.clone(),
@@ -695,6 +721,7 @@ impl NewRun {
                 });
             });
         }
+        });
         if changed {
             self.dirty = true;
         }
