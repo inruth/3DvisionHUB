@@ -959,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "gsp-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "gsp-core",
@@ -970,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "gsp-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -985,7 +985,7 @@ dependencies = [
 
 [[package]]
 name = "gsp-studio"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "chrono",

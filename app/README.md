@@ -15,7 +15,7 @@ repository's GitHub Releases. It is the whole repo at that version plus `bin/gsp
 `bin/gsp-cli`, built on Ubuntu 22.04 (runs on glibc 2.35 or newer):
 
 ```bash
-tar xzf gsp-studio-0.3.0-linux-x86_64.tar.gz && cd gsp-studio-0.3.0-linux-x86_64
+tar xzf gsp-studio-0.4.0-linux-x86_64.tar.gz && cd gsp-studio-0.4.0-linux-x86_64
 ./setup.sh             # Python environments
 bin/gsp-studio         # finds the modules next to it; no GSP_ROOT needed
 ```
@@ -41,7 +41,7 @@ paths), so it is not in the repo.
 Bump `[workspace.package] version` in `Cargo.toml`, commit, then push a tag with that version:
 
 ```bash
-git tag -a v0.3.0 -m "GSP Studio 0.3.0" && git push origin v0.3.0
+git tag -a v0.4.0 -m "GSP Studio 0.4.0" && git push origin v0.4.0
 ```
 
 `.github/workflows/release.yml` checks the tag matches `Cargo.toml`, runs `app/release.sh` in an
