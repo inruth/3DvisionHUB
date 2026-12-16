@@ -38,7 +38,7 @@ inputs   = { dataset = "sfm.dataset" }
 [[node]]
 id       = "split"
 module   = "dataset.holdout_split"
-optional = true                      # enable for a scored run
+optional = true                      # option "score"
 inputs   = { dataset = ["people.dataset", "sfm.dataset"] }
 
 [[node]]
@@ -61,6 +61,12 @@ inputs   = { renders = "render.renders", test = "split.test" }
 
 # ---- reconstruction options: GUI checkboxes ("Reconstruction options"); each one is only
 # --enable <node> / --set <node>.<param>=..., usable on the command line the same way.
+[[option]]
+id     = "score"
+label  = "Score on held-out views"
+help   = "keep some frames out of training, render them and report PSNR / SSIM / LPIPS"
+enable = ["split", "render", "eval"]
+
 [[option]]
 id    = "exposure"
 label = "Exposure compensation"

@@ -1,0 +1,128 @@
+# Guide
+
+Reference for the repository layout, how modules are chosen, and the command-line runners. For a
+first run see the README's quick start; for writing modules see `MODULES.md`.
+
+## Layout
+
+```
+3dgs-pipeline/
+├── setup.sh                   creates the Python environments, then runs bin/gsp doctor
+├── bin/gsp                    reference runner (list / show / run / pipeline / doctor)
+├── app/                       GSP Studio (Rust desktop app) and gsp-cli (same runner in Rust)
+├── config/
+│   ├── runtimes.toml          Python runtimes that do not depend on CUDA (ros, system)
+│   └── local.example.toml     copy to local.toml for machine-specific paths (git-ignored)
+├── data/
+│   ├── in/                    inputs: videos, bags, trajectories, maps (git-ignored)
+│   └── out/<run>/<node>/      every node's outputs + log (git-ignored)
+├── docs/MODULES.md            the module contract (manifest, env vars, data types, pipelines)
+├── docs/templates/            starting point for your own rig (fusion module + pipeline)
+├── lib/                       shared helpers (COLMAP / PLY I/O, progress reporting, memory)
+├── scripts/get-sample.sh      downloads the sample dataset into data/in/sample-tree
+├── local/                     YOUR rigs, pipelines, presets, notes (git-ignored, see below)
+├── modules/
+│   ├── platform/cuda13/       CUDA 13 toolkit + the venvs built for it          (pick one)
+│   ├── profiles/              GPU profiles by memory, picked automatically      (pick one)
+│   │                          8 GB (rtx4060), 12 GB (vram12), 16 GB (vram16), 24 GB+ (rtx4090)
+│   ├── ingest/video/          any video -> frames (sharpest-of-N pick)          (pick one)
+│   ├── ingest/ros2bag/        any rosbag2 -> sensor inventory, frames, imu.csv
+│   ├── sfm/colmap/            frames -> COLMAP dataset (masks undistorted too)
+│   ├── dataset/holdout_split/ train / test split by capture moment             (any)
+│   ├── dataset/people_masks/  cut people out of masks (Mask R-CNN)              (any)
+│   ├── dataset/lidar_depth/   depth maps from a point cloud (LiDAR map)         (any)
+│   ├── trainers/inria3dgs/    Inria 3DGS (vendored, CUDA 13 patched) + render   (pick one)
+│   ├── trainers/3dgut/        NVIDIA 3DGUT (external 3dgrut checkout) + render, PLY export
+│   ├── trainers/gsplat/       nerfstudio gsplat (pip): own trainer, + pose refinement, render
+│   ├── slam/loop2d/           2D loop closure of any LiDAR trajectory (one floor) (any)
+│   ├── optimize/lidar_floater_cleanup/   LiDAR free-space floater removal      (any)
+│   └── eval/                  masked PSNR / SSIM / LPIPS; off-path ghost score  (any)
+├── pipelines/
+│   ├── video_to_splat.toml       From "Video file"                      Setup "Generic"
+│   ├── colmap_to_splat.toml      From "Photos with camera poses (COLMAP)" (e.g. the sample)
+│   ├── ros2bag_to_splat.toml     From "Camera + IMU + GPS bag"          Setup "Generic" (camera topic only)
+│   └── presets/               camera-type param sets = more Setups of video_to_splat (GoPro, drone, phone)
+└── vendor/gaussian-splatting/ Inria code, SIBR viewer removed, one CUDA 13 rasterizer copy
+```
+
+**Rule:** only `fusion/<rig>` modules may contain code or numbers for one particular sensor rig
+or recording (topic names, extrinsics, IMU axis fixes, rig masks, view yaws). Everything else
+must work on any input of its declared type.
+
+## How selection works
+
+| Category | Select | What choosing does |
+|---|---|---|
+| `platform` | one | exports `CUDA_HOME`/`PATH`/`LD_LIBRARY_PATH`, and provides the cu130 venvs (`gs`, `grut`) |
+| `profiles` | one | overrides GPU-sensitive params of other modules (resolution, image device, densify). `auto` picks by GPU name, else by memory; only the selected profile file is read |
+| `trainers` | one | fills every `slot = "trainers"` node (train **and** render) |
+| `fusion` | one | fills `slot = "fusion"` nodes |
+| `ingest`, `sfm` | one | fixed per pipeline today |
+| `slam`, `dataset`, `optimize`, `eval` | many | optional nodes, `--enable <node>` |
+
+Optimizations are standardized where possible: floater cleanup, the hold-out split and the
+masked metrics are one module each for every trainer and profile (cleanup works on any
+standard `.ply`; 3DGUT models are exported to one). What really differs per GPU (resolution,
+image device, densify schedule) is expressed as profile overrides, not as copies of modules.
+What differs per trainer (mask format, resolution handling, rendering) lives in that trainer's
+own `prepare.py` / `render.py`.
+
+## Usage
+
+```bash
+bin/gsp doctor                                 # is this machine ready for each module?
+bin/gsp list                                   # modules by category
+bin/gsp show trainers.inria3dgs --profile rtx4060   # params after the profile is applied
+bin/gsp run platform.cuda13 --out data/out/check    # toolkit + venv sanity check
+
+# any video
+bin/gsp pipeline pipelines/video_to_splat.toml --input video=data/in/clip.mp4 --preset gopro-wide
+
+# any ROS 2 bag (360 camera: cut into 4 pinhole views)
+bin/gsp pipeline pipelines/ros2bag_to_splat.toml --input bag=data/in/my_bag \
+    --set frames.equirect_views=4 --set sfm.camera_model=PINHOLE --select trainers=3dgut
+
+# your rig, with LiDAR depth supervision
+bin/gsp pipeline local/pipelines/myrig.toml --input bag=data/in/my_rig_bag --enable depth
+```
+
+Common flags: `--profile auto|rtx4060|vram12|vram16|rtx4090`, `--select <category>=<module>`,
+`--set <node>.<param>=<value>`, `--preset <name>`, `--enable <optional node>`,
+`--name <run>`, `--from <node>` (resume), `--dry-run` (print wiring and params only).
+
+Each run writes `data/out/<run>/run.json` (exact settings, git commit, node states) and each
+step `<node>/<entry>.status.json` (state, stage, progress, metrics). `bin/gsp status` shows the
+newest run; Ctrl+C stops the running step cleanly. Details: `MODULES.md`, "Status, run
+record, stopping".
+
+## The app (GSP Studio)
+
+`app/` is the Rust desktop app (**GSP Studio**) and a Rust runner (`gsp-cli`, same commands and
+files as `bin/gsp`). The GitHub Releases have it prebuilt: download the tarball, unpack, run
+`./setup.sh`, then `bin/gsp-studio`. From source: `cd app && cargo build --release &&
+./target/release/gsp-studio`. See `app/README.md`.
+
+## Sample results
+
+The sample (`scripts/get-sample.sh`) trained with each trainer through `colmap_to_splat` with
+the *score* option: 140 photos for training, 20 held out and compared with the render from the
+same camera. 30,000 iterations, RTX 4060 Laptop GPU (8 GB), default `rtx4060` profile.
+
+| Trainer | PSNR | SSIM | LPIPS | Time | Peak VRAM |
+|---|---|---|---|---|---|
+| Inria 3DGS | 21.67 | 0.629 | 0.346 | 37 min | 2.9 GB |
+| 3DGUT | 21.91 | 0.625 | 0.347 | 31 min | 5.1 GB |
+| gsplat | 21.20\* | 0.613 | 0.371 | 41 min | 4.8 GB |
+
+Higher PSNR and SSIM are better, lower LPIPS is better. \*One held-out view looking almost
+straight down rendered as plain sky (a large splat floating above the tree, in front of that
+camera); without it gsplat scores 22.0.
+
+To repeat (the app's *score* option is these three `--enable`s):
+
+```bash
+bin/gsp pipeline pipelines/colmap_to_splat.toml --input dataset=data/in/sample-tree \
+  --select trainers=gsplat --enable split --enable render --enable eval --name sample_gsplat
+```
+
+then compare `data/out/<run>/eval/summary.json`.

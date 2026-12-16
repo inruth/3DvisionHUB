@@ -1,0 +1,32 @@
+# Changelog
+
+Notable changes per release. Versions follow `app/Cargo.toml`; downloads are on the
+[Releases](https://github.com/inruth/3DvisionHUB/releases) page.
+
+## Unreleased
+
+- Sample dataset: `scripts/get-sample.sh` downloads a small cut of the CC BY 4.0 single-tree
+  dataset (photos with camera poses) into `data/in/sample-tree`.
+- New pipeline `colmap_to_splat`: photos with known camera poses straight to a splat, no SfM.
+- "Score on held-out views" option in the video and COLMAP pipelines (enables split, render, eval).
+- `eval.masked_metrics` runs in the `gs` environment, so scores work without 3DGUT.
+- Contributing guide, code of conduct, security policy, issue and pull request templates.
+- README shortened to quick start, setup and links; reference material moved to `docs/GUIDE.md`.
+- Sample results for the three trainers in `docs/GUIDE.md`, with a held-out photo and render in the README.
+- *Open in SuperSplat* serves the file under a random token, so other web pages cannot guess its URL.
+
+## 0.3.0 (2026-12-15)
+
+- GSP Studio: *Choose file* / *Choose folder* for inputs, using the desktop's own dialog.
+- GSP Studio: per-step settings fold into *Advanced*, so a first run fits on one screen.
+- GSP Studio: *Open in SuperSplat*, *Show file* and *copy path* for every splat a run made.
+- README quick start.
+
+## 0.2.0 (2026-12-15)
+
+- First public release: the whole repository plus prebuilt `gsp-studio` and `gsp-cli`, built on
+  Ubuntu 22.04 (glibc 2.35 or newer).
+- GPU profiles for 8, 12, 16 and 24 GB cards, picked automatically from the card's memory;
+  `TORCH_CUDA_ARCH_LIST` from the card.
+- `setup.sh`, `bin/gsp doctor` and GSP Studio's Setup tab check what is installed.
+- CI builds and tests every push and checks that both runners plan the same runs.

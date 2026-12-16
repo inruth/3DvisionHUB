@@ -1,0 +1,42 @@
+name: Bug report
+description: Something fails or gives a wrong result
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command or app steps
+      description: The bin/gsp / gsp-cli command, or what you picked in GSP Studio.
+      render: shell
+  - type: textarea
+    id: log
+    attributes:
+      label: Log of the failing step
+      description: The end of data/out/<run>/<step>/<entry>.log (the Runs tab shows it).
+      render: text
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `bin/gsp doctor`
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Release (e.g. 0.3.0, see VERSION) or git commit.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Linux distribution
+      placeholder: Ubuntu 24.04

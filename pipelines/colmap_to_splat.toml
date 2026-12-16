@@ -1,0 +1,75 @@
+# Photos with known camera poses (a COLMAP model) -> 3DGS / 3DGUT splat. No SfM step, so this is
+# the quickest way to a splat; the sample dataset (scripts/get-sample.sh) is made for it.
+#   bin/gsp pipeline pipelines/colmap_to_splat.toml --input dataset=data/in/sample-tree \
+#       [--select trainers=gsplat] [--enable split --enable render --enable eval]
+name        = "COLMAP dataset to splat"
+description = "Photos with camera poses already solved (images/ + sparse/0), one trainer."
+
+[menu]                   # GSP Studio New run: From -> To -> Setup
+from  = "Photos with camera poses (COLMAP)"
+to    = "Splat"
+setup = "Any COLMAP model"
+help  = "a folder with images/ and sparse/0 (cameras, images, points3D), e.g. data/in/sample-tree"
+order = 2
+
+[inputs]
+dataset = { type = "colmap_dataset", help = "a folder with images/ and sparse/0, e.g. data/in/sample-tree" }
+
+[select]                 # defaults; the app / CLI can change every slot
+platform = "cuda13"
+profiles = "auto"
+trainers = "gsplat"
+
+[[node]]
+id       = "people"
+module   = "dataset.people_masks"
+optional = true                      # option "people"
+inputs   = { dataset = "$dataset" }
+
+[[node]]
+id       = "split"
+module   = "dataset.holdout_split"
+optional = true                      # option "score"
+inputs   = { dataset = ["people.dataset", "$dataset"] }
+
+[[node]]
+id     = "train"
+slot   = "trainers"
+inputs = { dataset = ["split.train", "people.dataset", "$dataset"] }
+
+[[node]]
+id       = "render"
+slot     = "trainers"
+entry    = "render"
+optional = true                      # option "score"
+inputs   = { model = "train.model", cameras = "split.test" }
+
+[[node]]
+id       = "eval"
+module   = "eval.masked_metrics"
+optional = true                      # option "score"
+inputs   = { renders = "render.renders", test = "split.test" }
+
+[[option]]
+id     = "score"
+label  = "Score on held-out views"
+help   = "keep some photos out of training, render them and report PSNR / SSIM / LPIPS"
+enable = ["split", "render", "eval"]
+
+[[option]]
+id    = "exposure"
+label = "Exposure compensation"
+help  = "learned colour transform per training image (auto-exposure / white balance)"
+set   = { train = { exposure = true } }
+
+[[option]]
+id     = "people"
+label  = "Mask people"
+help   = "cut detected people out of train and test masks (Mask R-CNN)"
+enable = ["people"]
+
+[[option]]
+id    = "pose"
+label = "Refine camera poses"
+help  = "small pose corrections learned while training (gsplat)"
+set   = { train = { pose_opt = true } }
