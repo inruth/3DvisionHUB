@@ -1,6 +1,6 @@
 # Pushing a tag v<version> (the version in app/Cargo.toml) builds the release bundle on Ubuntu
 # 22.04 with app/release.sh and publishes it as a GitHub Release with its .sha256.
-#   git tag -a v0.3.0 -m "GSP Studio 0.3.0" && git push origin v0.3.0
+#   git tag -a v0.4.0 -m "GSP Studio 0.4.0" && git push origin v0.4.0
 name: Release
 
 on:

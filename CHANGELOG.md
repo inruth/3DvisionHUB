@@ -3,7 +3,7 @@
 Notable changes per release. Versions follow `app/Cargo.toml`; downloads are on the
 [Releases](https://github.com/inruth/3DvisionHUB/releases) page.
 
-## Unreleased
+## 0.4.0 (2026-12-16)
 
 - Sample dataset: `scripts/get-sample.sh` downloads a small cut of the CC BY 4.0 single-tree
   dataset (photos with camera poses) into `data/in/sample-tree`.

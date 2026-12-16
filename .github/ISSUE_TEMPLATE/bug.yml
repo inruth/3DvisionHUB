@@ -32,7 +32,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: Release (e.g. 0.3.0, see VERSION) or git commit.
+      description: Release (e.g. 0.4.0, in the bundle folder name) or git commit.
     validations:
       required: true
   - type: input
