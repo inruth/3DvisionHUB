@@ -1,6 +1,7 @@
 //! "Open in SuperSplat": SuperSplat (https://superspl.at/editor) is a web viewer and editor for
 //! 3DGS .ply files. It can load a file from a URL (`?load=`), so the app serves the chosen splat
-//! from 127.0.0.1 on a random port, only that file and only to this machine, and opens the editor
+//! from 127.0.0.1 on a random port, under a random token (so other web pages cannot guess the URL),
+//! only that file and only to this machine, and opens the editor
 //! in the default browser. Chrome may ask once to let the page reach this computer; if the
 //! browser blocks it anyway, drag the .ply into the editor page instead.
 use std::io::{BufRead, BufReader, Write};
@@ -12,28 +13,42 @@ pub const EDITOR: &str = "https://superspl.at/editor";
 
 type Files = Arc<Mutex<Vec<PathBuf>>>;
 
-fn server() -> Result<&'static (u16, Files), String> {
-    static S: OnceLock<Result<(u16, Files), String>> = OnceLock::new();
+struct Server {
+    port: u16,
+    token: String,
+    files: Files,
+}
+
+/// 128 random bits as hex, from the kernel.
+fn token() -> Result<String, String> {
+    let mut b = [0u8; 16];
+    std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b)).map_err(|e| e.to_string())?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+fn server() -> Result<&'static Server, String> {
+    static S: OnceLock<Result<Server, String>> = OnceLock::new();
     S.get_or_init(|| {
         let l = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("cannot serve the file: {e}"))?;
         let port = l.local_addr().map_err(|e| e.to_string())?.port();
         let files: Files = Arc::default();
-        let f = files.clone();
+        let token = token()?;
+        let (f, t) = (files.clone(), token.clone());
         std::thread::spawn(move || {
             for s in l.incoming().flatten() {
-                let f = f.clone();
+                let (f, t) = (f.clone(), t.clone());
                 std::thread::spawn(move || {
-                    let _ = serve(s, &f);
+                    let _ = serve(s, &t, &f);
                 });
             }
         });
-        Ok((port, files))
+        Ok(Server { port, token, files })
     })
     .as_ref()
     .map_err(Clone::clone)
 }
 
-fn serve(mut s: TcpStream, files: &Files) -> std::io::Result<()> {
+fn serve(mut s: TcpStream, token: &str, files: &Files) -> std::io::Result<()> {
     let mut r = BufReader::new(s.try_clone()?);
     let mut first = String::new();
     r.read_line(&mut first)?;
@@ -50,8 +65,13 @@ fn serve(mut s: TcpStream, files: &Files) -> std::io::Result<()> {
     if method == "OPTIONS" {
         return write!(s, "HTTP/1.1 204 No Content\r\n{cors}Content-Length: 0\r\nConnection: close\r\n\r\n");
     }
-    // /<n>/splat.ply, n = index into the files this app chose to serve
-    let file = path.trim_start_matches('/').split('/').next().and_then(|n| n.parse::<usize>().ok()).and_then(|i| files.lock().unwrap().get(i).cloned());
+    // /<token>/<n>/splat.ply, n = index into the files this app chose to serve
+    let mut parts = path.trim_start_matches('/').split('/');
+    let file = (parts.next() == Some(token))
+        .then(|| parts.next())
+        .flatten()
+        .and_then(|n| n.parse::<usize>().ok())
+        .and_then(|i| files.lock().unwrap().get(i).cloned());
     let Some(file) = file.filter(|_| method == "GET" || method == "HEAD") else {
         return write!(s, "HTTP/1.1 404 Not Found\r\n{cors}Content-Length: 0\r\nConnection: close\r\n\r\n");
     };
@@ -72,9 +92,9 @@ pub fn open_in_supersplat(ply: &Path) -> Result<(), String> {
 
 /// The 127.0.0.1 URL `ply` is served at from now on.
 fn serve_url(ply: &Path) -> Result<String, String> {
-    let (port, files) = server()?;
+    let srv = server()?;
     let i = {
-        let mut v = files.lock().unwrap();
+        let mut v = srv.files.lock().unwrap();
         match v.iter().position(|p| p == ply) {
             Some(i) => i,
             None => {
@@ -83,7 +103,7 @@ fn serve_url(ply: &Path) -> Result<String, String> {
             }
         }
     };
-    Ok(format!("http://127.0.0.1:{port}/{i}/splat.ply"))
+    Ok(format!("http://127.0.0.1:{}/{}/{i}/splat.ply", srv.port, srv.token))
 }
 
 fn uri_path(p: &Path) -> String {
@@ -142,9 +162,14 @@ mod tests {
         assert!(r.contains("Access-Control-Allow-Origin: *") && r.contains("Access-Control-Allow-Private-Network: true"));
         assert!(r.ends_with("ply\nformat binary_little_endian 1.0\nend_header\n"));
         assert!(get(&url, "OPTIONS").starts_with("HTTP/1.1 204"));
-        let base = url.rsplitn(3, '/').nth(2).unwrap(); // http://127.0.0.1:<port>
-        for bad in ["99/splat.ply", "x/splat.ply", "../etc/passwd", ""] {
+        let tok = url.rsplitn(3, '/').nth(2).unwrap(); // http://127.0.0.1:<port>/<token>
+        let base = tok.rsplit_once('/').unwrap().0; // http://127.0.0.1:<port>
+        assert_eq!(tok.len() - base.len(), 33, "token is 32 hex chars");
+        for bad in ["0/splat.ply", "00000000000000000000000000000000/0/splat.ply", "../etc/passwd", ""] {
             assert!(get(&format!("{base}/{bad}"), "GET").starts_with("HTTP/1.1 404"), "{bad}");
+        }
+        for bad in ["99/splat.ply", "x/splat.ply"] {
+            assert!(get(&format!("{tok}/{bad}"), "GET").starts_with("HTTP/1.1 404"), "{bad}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
