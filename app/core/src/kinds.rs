@@ -39,12 +39,14 @@ pub fn check(kind: &str, path: &str) -> Option<String> {
         "ros2bag" => {
             let has = p.is_dir()
                 && (p.join("metadata.yaml").exists()
-                    || std::fs::read_dir(&p).map(|rd| {
-                        rd.flatten().any(|e| {
-                            let n = e.file_name().to_string_lossy().into_owned();
-                            n.ends_with(".mcap") || n.ends_with(".db3")
+                    || std::fs::read_dir(&p)
+                        .map(|rd| {
+                            rd.flatten().any(|e| {
+                                let n = e.file_name().to_string_lossy().into_owned();
+                                n.ends_with(".mcap") || n.ends_with(".db3")
+                            })
                         })
-                    }).unwrap_or(false));
+                        .unwrap_or(false));
             ok(has, "not a ros2bag (expected a rosbag2 folder with metadata.yaml or .mcap/.db3)")
         }
         "video" => ok(p.is_file() && VIDEO_EXT.contains(&sfx.as_str()), "not a video (expected one video file, e.g. .mp4)"),

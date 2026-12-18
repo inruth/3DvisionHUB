@@ -64,10 +64,7 @@ impl NewRun {
         let current = self.pipelines.get(self.pipe_idx).cloned();
         self.pipelines = Pipeline::list(&sh.root);
         self.load_setups(sh);
-        self.pipe_idx = current
-            .and_then(|c| self.pipelines.iter().position(|p| *p == c))
-            .or_else(|| self.setups.first().map(|s| s.pipe))
-            .unwrap_or(0);
+        self.pipe_idx = current.and_then(|c| self.pipelines.iter().position(|p| *p == c)).or_else(|| self.setups.first().map(|s| s.pipe)).unwrap_or(0);
         if self.profile.is_empty() || self.profile == "auto" {
             self.profile = default_profile(sh);
             self.profile_from_gpu = true;
@@ -95,7 +92,12 @@ impl NewRun {
         for name in crate::presets(&sh.root) {
             let Ok(t) = gsp_core::manifest::load_preset(&sh.root, &name) else { continue };
             let m = gsp_core::manifest::Menu::from_table(&t);
-            let Some(base) = self.setups.iter().find(|s| s.preset.is_empty() && self.pipelines[s.pipe].file_stem().is_some_and(|x| x.to_string_lossy() == m.pipeline)).cloned() else {
+            let Some(base) = self
+                .setups
+                .iter()
+                .find(|s| s.preset.is_empty() && self.pipelines[s.pipe].file_stem().is_some_and(|x| x.to_string_lossy() == m.pipeline))
+                .cloned()
+            else {
                 continue;
             };
             self.setups.push(Setup {
@@ -127,9 +129,11 @@ impl NewRun {
             match Pipeline::load(p) {
                 Ok(pl) => {
                     if reset || self.platform.is_empty() {
-                        self.platform = pl.select.get("platform").cloned().unwrap_or_else(|| {
-                            sh.mods.in_category("platform").next().map(|m| short(&m.id).to_string()).unwrap_or_default()
-                        });
+                        self.platform = pl
+                            .select
+                            .get("platform")
+                            .cloned()
+                            .unwrap_or_else(|| sh.mods.in_category("platform").next().map(|m| short(&m.id).to_string()).unwrap_or_default());
                     }
                     if reset {
                         self.inputs.clear();
@@ -145,9 +149,11 @@ impl NewRun {
                     for n in &pl.nodes {
                         if let Some(slot) = &n.slot {
                             if !self.slots.contains_key(slot) {
-                                let d = pl.select.get(slot).cloned().unwrap_or_else(|| {
-                                    sh.mods.in_category(slot).next().map(|m| short(&m.id).to_string()).unwrap_or_default()
-                                });
+                                let d = pl
+                                    .select
+                                    .get(slot)
+                                    .cloned()
+                                    .unwrap_or_else(|| sh.mods.in_category(slot).next().map(|m| short(&m.id).to_string()).unwrap_or_default());
                                 self.slots.insert(slot.clone(), d);
                             }
                         }
@@ -308,12 +314,15 @@ impl NewRun {
                 }
                 Some(Ok(p)) => {
                     let n = p.nodes.iter().filter(|n| n.job.is_some()).count();
-                    ui.label(RichText::new(format!(
-                        "✔ plan resolved: {n} node(s) will run with {} / {}, output: {}",
-                        short(&p.ctx.platform.id),
-                        short(&p.ctx.profile.id),
-                        rel(&sh.root, &p.run_dir)
-                    )).color(style::GREEN));
+                    ui.label(
+                        RichText::new(format!(
+                            "✔ plan resolved: {n} node(s) will run with {} / {}, output: {}",
+                            short(&p.ctx.platform.id),
+                            short(&p.ctx.profile.id),
+                            rel(&sh.root, &p.run_dir)
+                        ))
+                        .color(style::GREEN),
+                    );
                     // steps of this plan that the machine check found not ready (Setup tab)
                     let d = sh.doctor.lock().unwrap();
                     if let Some(r) = &d.report {
@@ -457,7 +466,16 @@ impl NewRun {
                     if crate::pick::tool().is_some() {
                         let folder = crate::pick::is_folder_kind(&spec.kind);
                         let open = picking.as_deref() == Some(name.as_str());
-                        let b = ui.add_enabled(picking.is_none(), egui::Button::new(if open { "choosing…" } else if folder { "Choose folder…" } else { "Choose file…" }));
+                        let b = ui.add_enabled(
+                            picking.is_none(),
+                            egui::Button::new(if open {
+                                "choosing…"
+                            } else if folder {
+                                "Choose folder…"
+                            } else {
+                                "Choose file…"
+                            }),
+                        );
                         if b.on_hover_text(&spec.help).clicked() {
                             want_pick = Some((name.clone(), folder, format!("{name}: {}", spec.help)));
                         }
@@ -488,7 +506,10 @@ impl NewRun {
         });
         if let Some((key, folder, title)) = want_pick {
             let cur = self.inputs.get(&key).map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| sh.root.join(gsp_core::util::expand_user(v)));
-            let start = cur.and_then(|p| if p.is_dir() { Some(p) } else { p.parent().map(Path::to_path_buf) }).filter(|p| p.is_dir()).unwrap_or_else(|| sh.root.join("data/in"));
+            let start = cur
+                .and_then(|p| if p.is_dir() { Some(p) } else { p.parent().map(Path::to_path_buf) })
+                .filter(|p| p.is_dir())
+                .unwrap_or_else(|| sh.root.join("data/in"));
             self.picking = crate::pick::start(ui.ctx(), &key, folder, &title, &start);
         }
 
@@ -630,7 +651,11 @@ impl NewRun {
 
         ui.add_space(8.0);
         let nedits: usize = self.sets.values().map(|m| m.len()).sum();
-        let title = if nedits > 0 { format!("Advanced: every step and its parameters   ({nedits} edited)") } else { "Advanced: every step and its parameters".to_string() };
+        let title = if nedits > 0 {
+            format!("Advanced: every step and its parameters   ({nedits} edited)")
+        } else {
+            "Advanced: every step and its parameters".to_string()
+        };
         egui::CollapsingHeader::new(RichText::new(title).heading()).id_salt("advanced").default_open(nedits > 0).show(ui, |ui| {
         ui.label(RichText::new("Not needed for a first run: the choices above set these. Values show where they come from: default < profile < pipeline < preset < set (your edit).").weak());
         let plan_nodes = match &self.plan {

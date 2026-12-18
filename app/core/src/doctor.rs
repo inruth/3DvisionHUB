@@ -128,8 +128,7 @@ pub fn check_with_gpu(mods: &Modules, platform: &str, profile: &str, gpu: &dyn F
     let ctx = Context::with_gpu(mods, platform, &use_profile, &|| line.clone())?;
     let path = ctx.env.get("PATH").cloned().unwrap_or_default();
 
-    let checks: Vec<(&String, Option<&toml::Table>)> =
-        mods.map.iter().map(|(id, m)| (id, m.raw.get("check").and_then(Value::as_table))).collect();
+    let checks: Vec<(&String, Option<&toml::Table>)> = mods.map.iter().map(|(id, m)| (id, m.raw.get("check").and_then(Value::as_table))).collect();
     let mut want: IndexMap<String, Vec<String>> = IndexMap::new();
     for (_, c) in &checks {
         if let Some(imp) = c.and_then(|c| c.get("imports")).and_then(Value::as_table) {

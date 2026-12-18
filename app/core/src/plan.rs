@@ -117,12 +117,8 @@ pub fn plan_with_gpu(mods: &Modules, req: &Request, gpu: &dyn Fn() -> String) ->
     if let Some(p) = &req.profile {
         sel.insert("profiles".into(), p.clone());
     }
-    let mut ctx = Context::with_gpu(
-        mods,
-        sel.get("platform").map(String::as_str).unwrap_or("cuda13"),
-        sel.get("profiles").map(String::as_str).unwrap_or("auto"),
-        gpu,
-    )?;
+    let mut ctx =
+        Context::with_gpu(mods, sel.get("platform").map(String::as_str).unwrap_or("cuda13"), sel.get("profiles").map(String::as_str).unwrap_or("auto"), gpu)?;
     ctx.set_preset(root, req.preset.as_deref())?;
     let ext = &req.inputs;
     for (name, spec) in &pl.inputs {
@@ -137,11 +133,7 @@ pub fn plan_with_gpu(mods: &Modules, req: &Request, gpu: &dyn Fn() -> String) ->
             }
         }
     }
-    let name = req
-        .name
-        .clone()
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| format!("{}_{}", pl.stem(), chrono::Local::now().format("%Y%m%d_%H%M%S")));
+    let name = req.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| format!("{}_{}", pl.stem(), chrono::Local::now().format("%Y%m%d_%H%M%S")));
     let run_dir = root.join("data/out").join(&name);
     let ids: Vec<&str> = pl.nodes.iter().map(|n| n.id.as_str()).collect();
     if let Some(f) = &req.from {
@@ -154,9 +146,7 @@ pub fn plan_with_gpu(mods: &Modules, req: &Request, gpu: &dyn Fn() -> String) ->
     let mut nodes = Vec::new();
     for n in &pl.nodes {
         let m = if let Some(slot) = &n.slot {
-            let Some(choice) = sel.get(slot) else {
-                bail_cfg!("node {}: choose a module for slot '{slot}' (--select {slot}=<name>)", n.id)
-            };
+            let Some(choice) = sel.get(slot) else { bail_cfg!("node {}: choose a module for slot '{slot}' (--select {slot}=<name>)", n.id) };
             mods.get(choice, Some(slot))?
         } else {
             mods.get(n.module.as_deref().unwrap_or(""), None)?
@@ -181,11 +171,7 @@ pub fn plan_with_gpu(mods: &Modules, req: &Request, gpu: &dyn Fn() -> String) ->
         for (oname, o) in &entry.outputs {
             outputs.insert(format!("{}.{oname}", n.id), out_dir.join(&o.path));
         }
-        let cli = kv(&req
-            .sets
-            .iter()
-            .filter_map(|s| s.strip_prefix(&format!("{}.", n.id)).map(str::to_string))
-            .collect::<Vec<_>>())?;
+        let cli = kv(&req.sets.iter().filter_map(|s| s.strip_prefix(&format!("{}.", n.id)).map(str::to_string)).collect::<Vec<_>>())?;
         let resolved = params::resolve(m, &ctx.profile, ctx.preset.as_ref(), Some(&n.params), &cli)?;
         if skipping && Some(&n.id) != req.from.as_ref() {
             pn.state = "reused".into();
@@ -302,7 +288,14 @@ pub fn run(plan: &Plan, root: &Path, cancel: &AtomicBool, echo: bool, command: V
         ("started", json!(now_iso())),
         ("finished", J::Null),
         ("host", json!(hostname())),
-        ("gpu", { let g = gpu_name(); if g.is_empty() { J::Null } else { json!(g) } }),
+        ("gpu", {
+            let g = gpu_name();
+            if g.is_empty() {
+                J::Null
+            } else {
+                json!(g)
+            }
+        }),
         ("pid", json!(std::process::id())),
         ("runner", json!(format!("gsp-cli {}", env!("CARGO_PKG_VERSION")))),
         ("command", json!(command)),

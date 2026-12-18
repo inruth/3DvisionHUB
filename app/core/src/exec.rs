@@ -73,11 +73,7 @@ pub fn prepare_entry(
     ] {
         env.insert(k.into(), v);
     }
-    let pp: Vec<String> = [Some(s(&root.join("lib"))), env.get("PYTHONPATH").cloned()]
-        .into_iter()
-        .flatten()
-        .filter(|x| !x.is_empty())
-        .collect();
+    let pp: Vec<String> = [Some(s(&root.join("lib"))), env.get("PYTHONPATH").cloned()].into_iter().flatten().filter(|x| !x.is_empty()).collect();
     env.insert("PYTHONPATH".into(), pp.join(":"));
     for (k, rt) in &ctx.runtimes {
         env.insert(format!("GSP_PY_{}", k.to_uppercase()), rt.python.clone());
@@ -118,8 +114,7 @@ pub fn prepare_entry(
     };
     let mut patterns = Vec::new();
     for p in &entry.progress {
-        let rx = regex::Regex::new(&p.regex)
-            .map_err(|e| crate::ConfigError(format!("{mid}:{entry_name}: bad progress regex {:?}: {e}", p.regex)))?;
+        let rx = regex::Regex::new(&p.regex).map_err(|e| crate::ConfigError(format!("{mid}:{entry_name}: bad progress regex {:?}: {e}", p.regex)))?;
         let names: Vec<&str> = rx.capture_names().flatten().collect();
         if !(names.contains(&"done") && names.contains(&"total")) {
             bail_cfg!("{mid}:{entry_name}: progress regex needs (?P<done>..) and (?P<total>..) groups");
@@ -234,7 +229,11 @@ impl Status {
 }
 
 fn num(x: f64) -> J {
-    if x.fract() == 0.0 && x.abs() < 9e15 { json!(x as i64) } else { json!(x) }
+    if x.fract() == 0.0 && x.abs() < 9e15 {
+        json!(x as i64)
+    } else {
+        json!(x)
+    }
 }
 
 /// How an entry ended without success.
@@ -319,8 +318,11 @@ pub fn execute(job: &Job, cancel: &AtomicBool, echo: bool) -> std::result::Resul
                 Err(e) => break Err(fail(format!("{mid}:{name}: fit did not start: {e}"))),
             };
             let text = format!("{}{}", String::from_utf8_lossy(&fit_out.stdout), String::from_utf8_lossy(&fit_out.stderr));
-            let _ = writeln!(log, "--- gsp fit (attempt {attempt_no}{}): budget RAM {bram} MiB, VRAM {bvram} MiB",
-                if reason.is_empty() { String::new() } else { format!(", after {reason} ran out") });
+            let _ = writeln!(
+                log,
+                "--- gsp fit (attempt {attempt_no}{}): budget RAM {bram} MiB, VRAM {bvram} MiB",
+                if reason.is_empty() { String::new() } else { format!(", after {reason} ran out") }
+            );
             for line in text.lines() {
                 let _ = writeln!(log, "{line}");
                 if echo {
@@ -389,8 +391,10 @@ pub fn execute(job: &Job, cancel: &AtomicBool, echo: bool) -> std::result::Resul
                 }
                 let msg = format!(
                     "gsp: {mid}:{name} ran out of {} (exit {}); headroom now RAM {:.0}% / VRAM {:.0}%, retrying (attempt {}/{max_attempts})",
-                    res.to_uppercase(), a.rc,
-                    machine.as_ref().map(|m| m.headroom_ram).unwrap_or(0.0), machine.as_ref().map(|m| m.headroom_vram).unwrap_or(0.0),
+                    res.to_uppercase(),
+                    a.rc,
+                    machine.as_ref().map(|m| m.headroom_ram).unwrap_or(0.0),
+                    machine.as_ref().map(|m| m.headroom_vram).unwrap_or(0.0),
                     attempt_no + 1
                 );
                 let _ = writeln!(log, "\n{msg}\n");

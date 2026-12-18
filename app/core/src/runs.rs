@@ -184,7 +184,9 @@ pub fn diagnosis(m: &indexmap::IndexMap<String, f64>) -> Vec<String> {
             format!("fits its training views ({fit:.1} dB) and generalises (held-out {held:.1}, gap {gap:.1})")
         });
     }
-    if let (Some(g0), Some(g1), Some(p0), Some(p1)) = (m.get("offpath.off_ghost"), m.get("offpath.clean_off_ghost"), m.get("offpath.off_psnr_cc"), m.get("offpath.clean_off_psnr_cc")) {
+    if let (Some(g0), Some(g1), Some(p0), Some(p1)) =
+        (m.get("offpath.off_ghost"), m.get("offpath.clean_off_ghost"), m.get("offpath.off_psnr_cc"), m.get("offpath.clean_off_psnr_cc"))
+    {
         let on = match (m.get("offpath.on_psnr_cc"), m.get("offpath.clean_on_psnr_cc")) {
             (Some(a), Some(b)) => format!(", on-path {:+.2} dB", b - a),
             _ => String::new(),
@@ -208,7 +210,8 @@ mod tests {
         assert!(diagnosis(&m(&[("fiteval.psnr", 33.0), ("eval.psnr", 27.0)]))[0].starts_with("coverage-limited"));
         assert!(diagnosis(&m(&[("fiteval.psnr", 31.0), ("eval.psnr", 30.0)]))[0].starts_with("fits"));
         assert!(diagnosis(&m(&[("eval.psnr", 27.0)])).is_empty());
-        let c = diagnosis(&m(&[("offpath.off_ghost", 0.5), ("offpath.clean_off_ghost", 0.35), ("offpath.off_psnr_cc", 20.6), ("offpath.clean_off_psnr_cc", 20.4)]));
+        let c =
+            diagnosis(&m(&[("offpath.off_ghost", 0.5), ("offpath.clean_off_ghost", 0.35), ("offpath.off_psnr_cc", 20.6), ("offpath.clean_off_psnr_cc", 20.4)]));
         assert_eq!(c, vec!["cleanup: ghosts -30 %, beside-path PSNR cc -0.20 dB".to_string()]);
     }
 }

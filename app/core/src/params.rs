@@ -33,7 +33,13 @@ impl PVal {
     /// Python `str(x)` of the value.
     pub fn py_str(&self) -> String {
         match self {
-            PVal::Bool(b) => if *b { "True".into() } else { "False".into() },
+            PVal::Bool(b) => {
+                if *b {
+                    "True".into()
+                } else {
+                    "False".into()
+                }
+            }
             PVal::Int(i) => i.to_string(),
             PVal::Float(f) => py_float(*f),
             PVal::Str(s) => s.clone(),
@@ -45,7 +51,13 @@ impl PVal {
     /// How the value reaches an entry as `GSP_P_<NAME>` (`fmt()` in bin/gsp).
     pub fn env_str(&self) -> String {
         match self {
-            PVal::Bool(b) => if *b { "1".into() } else { "0".into() },
+            PVal::Bool(b) => {
+                if *b {
+                    "1".into()
+                } else {
+                    "0".into()
+                }
+            }
             PVal::List(l) => l.iter().map(PVal::py_str).collect::<Vec<_>>().join(" "),
             PVal::Null => String::new(),
             other => other.py_str(),
@@ -55,7 +67,13 @@ impl PVal {
     /// Text for an edit field / `--set` value that coerces back to the same value.
     pub fn edit_str(&self) -> String {
         match self {
-            PVal::Bool(b) => if *b { "true".into() } else { "false".into() },
+            PVal::Bool(b) => {
+                if *b {
+                    "true".into()
+                } else {
+                    "false".into()
+                }
+            }
             other => other.env_str(),
         }
     }
@@ -102,19 +120,10 @@ pub type Resolved = IndexMap<String, (PVal, Source)>;
 
 /// Merge all layers for `module`. `node_params` is the pipeline node's `params` table (plain keys
 /// for any module, or a sub-table keyed by module id); `cli` are `--set` values for this node.
-pub fn resolve(
-    module: &Module,
-    profile: &Module,
-    preset: Option<&Table>,
-    node_params: Option<&Table>,
-    cli: &IndexMap<String, String>,
-) -> Result<Resolved> {
+pub fn resolve(module: &Module, profile: &Module, preset: Option<&Table>, node_params: Option<&Table>, cli: &IndexMap<String, String>) -> Result<Resolved> {
     let mid = &module.id;
-    let mut out: Resolved = module
-        .params
-        .iter()
-        .map(|(k, spec)| (k.clone(), (spec.default.as_ref().map(PVal::from_toml).unwrap_or(PVal::Null), Source::Default)))
-        .collect();
+    let mut out: Resolved =
+        module.params.iter().map(|(k, spec)| (k.clone(), (spec.default.as_ref().map(PVal::from_toml).unwrap_or(PVal::Null), Source::Default))).collect();
     let mut node_layer: IndexMap<String, PVal> = IndexMap::new();
     if let Some(np) = node_params {
         for (k, v) in np {
@@ -128,14 +137,9 @@ pub fn resolve(
             }
         }
     }
-    let table_layer = |t: Option<&Table>| -> IndexMap<String, PVal> {
-        t.map(|t| t.iter().map(|(k, v)| (k.clone(), PVal::from_toml(v))).collect()).unwrap_or_default()
-    };
-    let preset_layer = preset
-        .and_then(|p| p.get("params"))
-        .and_then(Value::as_table)
-        .and_then(|p| p.get(mid))
-        .and_then(Value::as_table);
+    let table_layer =
+        |t: Option<&Table>| -> IndexMap<String, PVal> { t.map(|t| t.iter().map(|(k, v)| (k.clone(), PVal::from_toml(v))).collect()).unwrap_or_default() };
+    let preset_layer = preset.and_then(|p| p.get("params")).and_then(Value::as_table).and_then(|p| p.get(mid)).and_then(Value::as_table);
     let layers = [
         (table_layer(profile.overrides.get(mid)), Source::Profile),
         (node_layer, Source::Node),

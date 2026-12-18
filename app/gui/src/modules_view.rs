@@ -70,7 +70,11 @@ impl ModulesView {
                         ui.label(RichText::new(format!("  out {k}: {} -> {}{}", o.kind, o.path, if o.optional { " (optional)" } else { "" })).monospace());
                     }
                     for p in &e.progress {
-                        ui.label(RichText::new(format!("  progress /{}/{}", p.regex, p.stage.as_ref().map(|s| format!(" stage {s}")).unwrap_or_default())).monospace().color(GRAY));
+                        ui.label(
+                            RichText::new(format!("  progress /{}/{}", p.regex, p.stage.as_ref().map(|s| format!(" stage {s}")).unwrap_or_default()))
+                                .monospace()
+                                .color(GRAY),
+                        );
                     }
                 }
                 if !m.params.is_empty() {
@@ -89,8 +93,14 @@ impl ModulesView {
                             ui.end_row();
                         }
                     });
-                    let ovs: Vec<String> = sh.mods.in_category("profiles")
-                        .filter_map(|pm| pm.overrides.get(&m.id).map(|t| format!("{}: {}", pm.name, t.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("  "))))
+                    let ovs: Vec<String> = sh
+                        .mods
+                        .in_category("profiles")
+                        .filter_map(|pm| {
+                            pm.overrides
+                                .get(&m.id)
+                                .map(|t| format!("{}: {}", pm.name, t.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("  ")))
+                        })
                         .collect();
                     if !ovs.is_empty() {
                         ui.add_space(4.0);

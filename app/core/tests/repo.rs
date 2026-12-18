@@ -36,8 +36,10 @@ fn all_manifests_load() {
 #[test]
 fn auto_profile_and_precedence() {
     let mods = Modules::load(&root()).unwrap();
-    let p = plan_with_gpu(&mods, &req("video_to_splat.toml", &[("trainers", "inria3dgs")], &["train.iterations=7000"], &[]),
-                          &|| "NVIDIA GeForce RTX 4060 Laptop GPU".into()).unwrap();
+    let p = plan_with_gpu(&mods, &req("video_to_splat.toml", &[("trainers", "inria3dgs")], &["train.iterations=7000"], &[]), &|| {
+        "NVIDIA GeForce RTX 4060 Laptop GPU".into()
+    })
+    .unwrap();
     assert_eq!(p.ctx.profile.id, "profiles.rtx4060");
     let train = p.nodes.iter().find(|n| n.id == "train").unwrap().job.as_ref().unwrap();
     assert_eq!(train.env["GSP_P_ITERATIONS"], "7000"); // --set
@@ -82,10 +84,12 @@ fn input_kinds() {
     let d = std::env::temp_dir().join("gsp_core_test_tum.txt");
     std::fs::write(&d, "# t x y z qx qy qz qw\n0.0 1 2 3 0 0 0 1\n").unwrap();
     assert!(check("tum_trajectory", d.to_str().unwrap()).is_none());
-    let e = plan_with_gpu(&Modules::load(&r).unwrap(),
-                          &Request { inputs: [("bag".to_string(), mp4)].into_iter().collect(),
-                                     ..req("ros2bag_to_splat.toml", &[], &[], &[]) },
-                          &|| "RTX 4060".into()).unwrap_err();
+    let e = plan_with_gpu(
+        &Modules::load(&r).unwrap(),
+        &Request { inputs: [("bag".to_string(), mp4)].into_iter().collect(), ..req("ros2bag_to_splat.toml", &[], &[], &[]) },
+        &|| "RTX 4060".into(),
+    )
+    .unwrap_err();
     assert!(e.0.starts_with("input bag: ") && e.0.contains("not a ros2bag"), "{}", e.0);
 }
 
@@ -135,7 +139,9 @@ fn doctor_reports_missing_pieces() {
     }
     let d = t.join("modules/eval/probe");
     std::fs::create_dir_all(&d).unwrap();
-    std::fs::write(d.join("module.toml"), r#"[module]
+    std::fs::write(
+        d.join("module.toml"),
+        r#"[module]
 id = "eval.probe"
 name = "probe"
 category = "eval"
@@ -149,7 +155,9 @@ hint    = "install it"
 [entries.main]
 run = "x.sh"
 runtime = "system"
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     std::fs::create_dir_all(t.join("pipelines")).unwrap();
     std::fs::create_dir_all(t.join("config")).unwrap();
     std::fs::write(t.join("config/runtimes.toml"), "[runtimes.system]\npython = \"python3\"\n").unwrap();
@@ -180,8 +188,8 @@ fn profile_by_name_then_vram() {
     let pick = |line: &str| pick_profile(&mods, "auto", &|| line.to_string()).map(|(m, how)| (m.id.clone(), how)).map_err(|e| e.0);
     let ok = |line: &str, id: &str, how: &str| assert_eq!(pick(line), Ok((format!("profiles.{id}"), how)), "{line}");
     ok("NVIDIA GeForce RTX 4060 Laptop GPU, 8188, 8.9", "rtx4060", "by name");
-    ok("NVIDIA GeForce RTX 4060 Laptop GPU", "rtx4060", "by name");        // no memory known: name alone
-    ok("NVIDIA GeForce RTX 4060 Ti, 16380, 8.9", "vram16", "by VRAM");     // same name, twice the memory
+    ok("NVIDIA GeForce RTX 4060 Laptop GPU", "rtx4060", "by name"); // no memory known: name alone
+    ok("NVIDIA GeForce RTX 4060 Ti, 16380, 8.9", "vram16", "by VRAM"); // same name, twice the memory
     ok("NVIDIA GeForce RTX 3060, 12288, 8.6", "vram12", "by VRAM");
     ok("NVIDIA GeForce RTX 4070, 12282, 8.9", "vram12", "by VRAM");
     ok("NVIDIA GeForce RTX 5080, 16303, 12.0", "vram16", "by VRAM");

@@ -46,7 +46,11 @@ pub fn py_float(x: f64) -> String {
     let exp: i32 = exp.parse().unwrap();
     if (-4..16).contains(&exp) {
         let s = format!("{}", x);
-        if s.contains('.') { s } else { format!("{s}.0") }
+        if s.contains('.') {
+            s
+        } else {
+            format!("{s}.0")
+        }
     } else {
         format!("{mant}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
     }
@@ -145,9 +149,9 @@ impl GpuInfo {
         let parts: Vec<&str> = line.split(", ").collect();
         if parts.len() >= 3 {
             let (v, a) = (parts[parts.len() - 2].trim(), parts[parts.len() - 1].trim());
-            let arch_ok = a.split_once('.').is_some_and(|(x, y)| {
-                !x.is_empty() && !y.is_empty() && x.chars().all(|c| c.is_ascii_digit()) && y.chars().all(|c| c.is_ascii_digit())
-            });
+            let arch_ok = a
+                .split_once('.')
+                .is_some_and(|(x, y)| !x.is_empty() && !y.is_empty() && x.chars().all(|c| c.is_ascii_digit()) && y.chars().all(|c| c.is_ascii_digit()));
             if let (Ok(v), true) = (v.parse::<u64>(), arch_ok) {
                 return GpuInfo { name: parts[..parts.len() - 2].join(", "), vram_mib: Some(v), arch: Some(a.to_string()) };
             }
@@ -186,8 +190,16 @@ mod tests {
 
     #[test]
     fn floats_like_python() {
-        for (x, s) in [(30000.0, "30000.0"), (0.0001, "0.0001"), (1e-5, "1e-05"), (0.5, "0.5"),
-                       (1e16, "1e+16"), (123456.789, "123456.789"), (-2.5, "-2.5"), (0.00015, "0.00015")] {
+        for (x, s) in [
+            (30000.0, "30000.0"),
+            (0.0001, "0.0001"),
+            (1e-5, "1e-05"),
+            (0.5, "0.5"),
+            (1e16, "1e+16"),
+            (123456.789, "123456.789"),
+            (-2.5, "-2.5"),
+            (0.00015, "0.00015"),
+        ] {
             assert_eq!(py_float(x), s, "{x}");
         }
     }

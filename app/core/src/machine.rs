@@ -39,32 +39,21 @@ pub struct Machine {
 }
 
 pub fn path() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
+    let base =
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
     base.join("gsp/machine.toml")
 }
 
 /// (total, available) MiB from /proc/meminfo, and swap total.
 pub fn meminfo() -> (u64, u64, u64) {
     let s = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
-    let get = |k: &str| {
-        s.lines()
-            .find(|l| l.starts_with(k))
-            .and_then(|l| l.split_whitespace().nth(1))
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(0)
-            / 1024
-    };
+    let get = |k: &str| s.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) / 1024;
     (get("MemTotal:"), get("MemAvailable:"), get("SwapTotal:"))
 }
 
 /// (name, total, used, free) MiB of the first GPU, if nvidia-smi works.
 pub fn gpu() -> Option<(String, u64, u64, u64)> {
-    let o = Command::new("nvidia-smi")
-        .args(["--query-gpu=name,memory.total,memory.used,memory.free", "--format=csv,noheader,nounits"])
-        .output()
-        .ok()?;
+    let o = Command::new("nvidia-smi").args(["--query-gpu=name,memory.total,memory.used,memory.free", "--format=csv,noheader,nounits"]).output().ok()?;
     let line = String::from_utf8_lossy(&o.stdout).lines().next()?.to_string();
     let f: Vec<&str> = line.split(',').map(str::trim).collect();
     let n = |i: usize| f.get(i).and_then(|x| x.parse::<u64>().ok());
@@ -122,9 +111,7 @@ impl Machine {
         let (mach, head, learn) = (sect("machine"), sect("headroom"), sect("learn"));
         let s = |tb: &toml::Table, k: &str| tb.get(k).and_then(toml::Value::as_str).unwrap_or("").to_string();
         let u = |tb: &toml::Table, k: &str| tb.get(k).and_then(toml::Value::as_integer).unwrap_or(0).max(0) as u64;
-        let f = |tb: &toml::Table, k: &str, d: f64| {
-            tb.get(k).and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))).unwrap_or(d)
-        };
+        let f = |tb: &toml::Table, k: &str, d: f64| tb.get(k).and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))).unwrap_or(d);
         Machine {
             path,
             created: s(&mach, "created"),
@@ -149,8 +136,18 @@ impl Machine {
              [machine]\ncreated = {:?}\ngpu = {:?}\nvram_mib = {}\nram_mib = {}\nswap_mib = {}\ndesktop_vram_mib = {}\noom_killer = {:?}\n\n\
              [headroom]   # % of the total kept free; budget = free now - headroom\nram_pct = {:.1}\nvram_pct = {:.1}\n\n\
              [learn]\nok_streak = {}\nfailures_ram = {}\nfailures_vram = {}\n",
-            self.created, self.gpu, self.vram_mib, self.ram_mib, self.swap_mib, self.desktop_vram_mib, self.oom_killer,
-            self.headroom_ram, self.headroom_vram, self.ok_streak, self.failures_ram, self.failures_vram
+            self.created,
+            self.gpu,
+            self.vram_mib,
+            self.ram_mib,
+            self.swap_mib,
+            self.desktop_vram_mib,
+            self.oom_killer,
+            self.headroom_ram,
+            self.headroom_vram,
+            self.ok_streak,
+            self.failures_ram,
+            self.failures_vram
         );
         if let Some(d) = self.path.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -258,7 +255,9 @@ pub fn classify_failure(log_tail: &str, rc: i32, since_epoch: i64) -> Option<&'s
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default();
-        let oom = regex::Regex::new(r"(?i)earlyoom.*sending SIG(TERM|KILL)|sending SIG(TERM|KILL) to process|Out of memory: Killed|oom-kill|systemd-oomd.*Killed").unwrap();
+        let oom =
+            regex::Regex::new(r"(?i)earlyoom.*sending SIG(TERM|KILL)|sending SIG(TERM|KILL) to process|Out of memory: Killed|oom-kill|systemd-oomd.*Killed")
+                .unwrap();
         if oom.is_match(&j) || rc == 137 || rc == -9 {
             return Some("ram");
         }

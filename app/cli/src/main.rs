@@ -131,8 +131,13 @@ fn cmd_show(root: &Path, a: Args) {
     let m = mods.get(a.pos.first().unwrap_or_else(|| die("show <module>")), None).or_die();
     println!("{}  ({})\n  {}", m.id, m.dir.strip_prefix(root).unwrap_or(&m.dir).display(), m.description);
     for (en, e) in &m.entries {
-        println!("  entry {en}: {} [{}]  in {:?}  out {:?}", e.run, e.runtime, e.inputs,
-                 e.outputs.iter().map(|(k, o)| (k.as_str(), o.kind.as_str())).collect::<Vec<_>>());
+        println!(
+            "  entry {en}: {} [{}]  in {:?}  out {:?}",
+            e.run,
+            e.runtime,
+            e.inputs,
+            e.outputs.iter().map(|(k, o)| (k.as_str(), o.kind.as_str())).collect::<Vec<_>>()
+        );
     }
     println!("  params with profile {}:", ctx.profile.id);
     let r = params::resolve(m, &ctx.profile, None, None, &IndexMap::new()).or_die();
@@ -153,7 +158,11 @@ fn cmd_doctor(root: &Path, a: Args) {
 }
 
 fn exit_for(state: &str) -> i32 {
-    if state == "cancelled" { 130 } else { 1 }
+    if state == "cancelled" {
+        130
+    } else {
+        1
+    }
 }
 
 fn cmd_run(root: &Path, a: Args) {
@@ -229,21 +238,29 @@ fn cmd_pipeline(root: &Path, a: Args, argv: &[String]) {
 fn cmd_status(root: &Path, a: Args) {
     let dir = match a.pos.first() {
         Some(d) => PathBuf::from(d),
-        None => runs::list(root).into_iter().max_by(|x, y| x.mtime.cmp(&y.mtime)).map(|r| r.dir)
-            .unwrap_or_else(|| die("no runs with run.json in data/out")),
+        None => runs::list(root).into_iter().max_by(|x, y| x.mtime.cmp(&y.mtime)).map(|r| r.dir).unwrap_or_else(|| die("no runs with run.json in data/out")),
     };
     let d = runs::detail(&dir).unwrap_or_else(|| die(format!("{}/run.json not found", dir.display())));
     let r = &d.record;
     let g = |p: &str| r.pointer(p).map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).unwrap_or_default();
-    println!("{}: {}   started {}  finished {}", g("/name"), d.state, g("/started"),
-             r.get("finished").and_then(J::as_str).unwrap_or("-"));
+    println!("{}: {}   started {}  finished {}", g("/name"), d.state, g("/started"), r.get("finished").and_then(J::as_str).unwrap_or("-"));
     let commit = g("/git/commit");
-    println!("  {} / {}  select {}  git {}{}", g("/platform"), g("/profile"), r["select"], &commit[..commit.len().min(8)],
-             if r.pointer("/git/dirty") == Some(&J::Bool(true)) { " (dirty)" } else { "" });
+    println!(
+        "  {} / {}  select {}  git {}{}",
+        g("/platform"),
+        g("/profile"),
+        r["select"],
+        &commit[..commit.len().min(8)],
+        if r.pointer("/git/dirty") == Some(&J::Bool(true)) { " (dirty)" } else { "" }
+    );
     for (n, st) in &d.nodes {
         let state = n["state"].as_str().unwrap_or("?");
-        let mut line = format!("  {:<12} {:<40} {:<10}", n["id"].as_str().unwrap_or(""),
-                               format!("{}:{}", n["module"].as_str().unwrap_or(""), n["entry"].as_str().unwrap_or("")), state);
+        let mut line = format!(
+            "  {:<12} {:<40} {:<10}",
+            n["id"].as_str().unwrap_or(""),
+            format!("{}:{}", n["module"].as_str().unwrap_or(""), n["entry"].as_str().unwrap_or("")),
+            state
+        );
         if let (Some(st), true) = (st, state != "disabled") {
             if let Some(s) = st.get("seconds").and_then(J::as_f64) {
                 line += &format!(" {s:>8.1} s");

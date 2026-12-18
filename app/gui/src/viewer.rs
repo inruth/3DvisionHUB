@@ -67,11 +67,8 @@ fn serve(mut s: TcpStream, token: &str, files: &Files) -> std::io::Result<()> {
     }
     // /<token>/<n>/splat.ply, n = index into the files this app chose to serve
     let mut parts = path.trim_start_matches('/').split('/');
-    let file = (parts.next() == Some(token))
-        .then(|| parts.next())
-        .flatten()
-        .and_then(|n| n.parse::<usize>().ok())
-        .and_then(|i| files.lock().unwrap().get(i).cloned());
+    let file =
+        (parts.next() == Some(token)).then(|| parts.next()).flatten().and_then(|n| n.parse::<usize>().ok()).and_then(|i| files.lock().unwrap().get(i).cloned());
     let Some(file) = file.filter(|_| method == "GET" || method == "HEAD") else {
         return write!(s, "HTTP/1.1 404 Not Found\r\n{cors}Content-Length: 0\r\nConnection: close\r\n\r\n");
     };

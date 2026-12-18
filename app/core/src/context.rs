@@ -52,9 +52,7 @@ pub fn pick_profile<'a>(mods: &'a Modules, want: &str, gpu: &dyn Fn() -> String)
     if g.name.is_empty() {
         bail_cfg!("no NVIDIA GPU found (nvidia-smi); pass --profile")
     }
-    let (Some(v), false) = (g.vram_mib, sized.is_empty()) else {
-        bail_cfg!("no GPU profile matches \"{}\"; pass --profile", g.name)
-    };
+    let (Some(v), false) = (g.vram_mib, sized.is_empty()) else { bail_cfg!("no GPU profile matches \"{}\"; pass --profile", g.name) };
     match sized.iter().rev().find(|(pv, _)| *pv as f64 <= v as f64 * 1.02) {
         Some((_, m)) => Ok((m, "by VRAM")),
         None => Ok((sized[0].1, "smallest profile")),
@@ -83,11 +81,8 @@ impl Context {
         let local_path = root.join("config/local.toml");
         let local = if local_path.exists() { load_toml(&local_path)? } else { Table::new() };
         let mut env: IndexMap<String, String> = std::env::vars().collect();
-        let local_env: IndexMap<String, String> = local
-            .get("env")
-            .and_then(Value::as_table)
-            .map(|t| t.iter().map(|(k, v)| (k.clone(), value_str(v))).collect())
-            .unwrap_or_default();
+        let local_env: IndexMap<String, String> =
+            local.get("env").and_then(Value::as_table).map(|t| t.iter().map(|(k, v)| (k.clone(), value_str(v))).collect()).unwrap_or_default();
         for table in [&platform.env, &profile.env, &local_env] {
             for (k, v) in table {
                 let x = expand(v, &env);
@@ -115,11 +110,7 @@ impl Context {
         for (k, t) in merged {
             let get = |key: &str| t.get(key).and_then(Value::as_str).map(|s| expand(s, &env));
             let Some(python) = get("python") else { bail_cfg!("runtime {k:?} has no python") };
-            let source = t
-                .get("source")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().map(|v| expand(&value_str(v), &env)).collect())
-                .unwrap_or_default();
+            let source = t.get("source").and_then(Value::as_array).map(|a| a.iter().map(|v| expand(&value_str(v), &env)).collect()).unwrap_or_default();
             runtimes.insert(k, Runtime { python, activate: get("activate"), source });
         }
         Ok(Context { platform, profile, env, runtimes, preset: None, auto_note })

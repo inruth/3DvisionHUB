@@ -83,20 +83,14 @@ impl Module {
         let dir = path.parent().unwrap().to_path_buf();
         let m = tbl(&t, "module").ok_or_else(|| ConfigError(format!("{}: no [module]", path.display())))?;
         let id = s(m, "id").unwrap_or_default();
-        let folder = format!(
-            "{}.{}",
-            dir.parent().unwrap().file_name().unwrap().to_string_lossy(),
-            dir.file_name().unwrap().to_string_lossy()
-        );
+        let folder = format!("{}.{}", dir.parent().unwrap().file_name().unwrap().to_string_lossy(), dir.file_name().unwrap().to_string_lossy());
         if id != folder {
             bail_cfg!("{}: id {id:?} must be <category>.<folder>", path.display());
         }
         let mut entries = IndexMap::new();
         for (name, e) in tbl(&t, "entries").cloned().unwrap_or_default() {
             let e = e.as_table().cloned().unwrap_or_default();
-            let inputs = tbl(&e, "inputs")
-                .map(|i| i.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect())
-                .unwrap_or_default();
+            let inputs = tbl(&e, "inputs").map(|i| i.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect()).unwrap_or_default();
             let outputs = tbl(&e, "outputs")
                 .map(|o| {
                     o.iter()
@@ -116,10 +110,7 @@ impl Module {
                 .get("progress")
                 .and_then(Value::as_array)
                 .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_table)
-                        .map(|p| ProgressPattern { regex: s(p, "regex").unwrap_or_default(), stage: s(p, "stage") })
-                        .collect()
+                    a.iter().filter_map(Value::as_table).map(|p| ProgressPattern { regex: s(p, "regex").unwrap_or_default(), stage: s(p, "stage") }).collect()
                 })
                 .unwrap_or_default();
             let stop_grace = match e.get("stop_grace") {
@@ -138,11 +129,7 @@ impl Module {
                     progress,
                     stop_grace,
                     fit: s(&e, "fit"),
-                    retries: e
-                        .get("retries")
-                        .and_then(Value::as_integer)
-                        .map(|i| i.clamp(0, 5) as u32)
-                        .unwrap_or(if e.contains_key("fit") { 2 } else { 0 }),
+                    retries: e.get("retries").and_then(Value::as_integer).map(|i| i.clamp(0, 5) as u32).unwrap_or(if e.contains_key("fit") { 2 } else { 0 }),
                 },
             );
         }
@@ -163,22 +150,15 @@ impl Module {
                 },
             );
         }
-        let env = tbl(&t, "env")
-            .map(|e| e.iter().map(|(k, v)| (k.clone(), value_str(v))).collect())
-            .unwrap_or_default();
-        let overrides = tbl(&t, "overrides")
-            .map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_table().cloned().unwrap_or_default())).collect())
-            .unwrap_or_default();
+        let env = tbl(&t, "env").map(|e| e.iter().map(|(k, v)| (k.clone(), value_str(v))).collect()).unwrap_or_default();
+        let overrides =
+            tbl(&t, "overrides").map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_table().cloned().unwrap_or_default())).collect()).unwrap_or_default();
         Ok(Module {
             name: s(m, "name").unwrap_or_else(|| id.clone()),
             category: s(m, "category").unwrap_or_default(),
             select: s(m, "select").unwrap_or_else(|| "one".into()),
             description: s(m, "description").unwrap_or_default(),
-            requires: m
-                .get("requires")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-                .unwrap_or_default(),
+            requires: m.get("requires").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
             gpu_match: tbl(&t, "gpu").and_then(|g| s(g, "match")),
             gpu_vram: tbl(&t, "gpu").and_then(|g| g.get("vram_mib")).and_then(Value::as_integer).map(|v| v as u64),
             runtimes: tbl(&t, "runtimes").cloned().unwrap_or_default(),
@@ -199,7 +179,13 @@ pub fn value_str(v: &Value) -> String {
         Value::String(s) => s.clone(),
         Value::Integer(i) => i.to_string(),
         Value::Float(f) => crate::util::py_float(*f),
-        Value::Boolean(b) => if *b { "True".into() } else { "False".into() },
+        Value::Boolean(b) => {
+            if *b {
+                "True".into()
+            } else {
+                "False".into()
+            }
+        }
         other => other.to_string(),
     }
 }
@@ -372,9 +358,7 @@ impl Pipeline {
                     .collect()
             })
             .unwrap_or_default();
-        let select = tbl(&t, "select")
-            .map(|i| i.iter().map(|(k, v)| (k.clone(), value_str(v))).collect())
-            .unwrap_or_default();
+        let select = tbl(&t, "select").map(|i| i.iter().map(|(k, v)| (k.clone(), value_str(v))).collect()).unwrap_or_default();
         let mut nodes = Vec::new();
         for n in t.get("node").and_then(Value::as_array).cloned().unwrap_or_default() {
             let n = n.as_table().cloned().unwrap_or_default();

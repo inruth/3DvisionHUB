@@ -42,25 +42,29 @@ fn main() -> eframe::Result {
             .with_min_inner_size([900.0, 600.0]),
         ..Default::default()
     };
-    eframe::run_native("GSP Studio", opts, Box::new(move |cc| {
-        style::apply(&cc.egui_ctx);
-        let mut st = Studio::new(root);
-        if !compare.is_empty() {
-            st.runs.start_compare(compare);
-            st.tab = Tab::Runs;
-        }
-        match std::env::var("GSP_STUDIO_TAB").as_deref() {
-            Ok("new") => st.tab = Tab::NewRun,
-            Ok("setup") => st.tab = Tab::Setup,
-            Ok("runs") => st.tab = Tab::Runs,
-            _ => {}
-        }
-        if let Ok(d) = std::env::var("GSP_STUDIO_RUN") {
-            st.runs.select(PathBuf::from(d));
-            st.tab = Tab::Runs;
-        }
-        Ok(Box::new(st))
-    }))
+    eframe::run_native(
+        "GSP Studio",
+        opts,
+        Box::new(move |cc| {
+            style::apply(&cc.egui_ctx);
+            let mut st = Studio::new(root);
+            if !compare.is_empty() {
+                st.runs.start_compare(compare);
+                st.tab = Tab::Runs;
+            }
+            match std::env::var("GSP_STUDIO_TAB").as_deref() {
+                Ok("new") => st.tab = Tab::NewRun,
+                Ok("setup") => st.tab = Tab::Setup,
+                Ok("runs") => st.tab = Tab::Runs,
+                _ => {}
+            }
+            if let Ok(d) = std::env::var("GSP_STUDIO_RUN") {
+                st.runs.select(PathBuf::from(d));
+                st.tab = Tab::Runs;
+            }
+            Ok(Box::new(st))
+        }),
+    )
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -122,9 +126,7 @@ impl Studio {
         if self.frames == std::env::var("GSP_STUDIO_SCREENSHOT_FRAME").ok().and_then(|f| f.parse().ok()).unwrap_or(20) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
-        let shot = ctx.input(|i| {
-            i.events.iter().find_map(|e| if let egui::Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None })
-        });
+        let shot = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
         if let Some(img) = shot {
             let [w, h] = img.size;
             let mut buf = format!("P6\n{w} {h}\n255\n").into_bytes();
@@ -205,8 +207,11 @@ impl eframe::App for Studio {
                         self.tab = t;
                     }
                 }
-                if ui.selectable_label(self.tab == Tab::Setup, setup_view::tab_label(sh).size(15.0))
-                    .on_hover_text("What this machine has of what each step needs").clicked() {
+                if ui
+                    .selectable_label(self.tab == Tab::Setup, setup_view::tab_label(sh).size(15.0))
+                    .on_hover_text("What this machine has of what each step needs")
+                    .clicked()
+                {
                     self.tab = Tab::Setup;
                 }
                 ui.separator();
@@ -223,18 +228,20 @@ impl eframe::App for Studio {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let gpu = sh.gpu.lock().unwrap().clone().map(|l| util::GpuInfo::parse(&l).name);
                     let root = sh.root.display().to_string();
-                    ui.label(egui::RichText::new(format!("GPU: {}", gpu.as_deref().unwrap_or("detecting…"))).weak())
-                        .on_hover_ui(move |ui| {
-                            // read on hover only: the runner updates the learned headroom
-                            let m = gsp_core::machine::Machine::load();
-                            let (bram, bvram) = m.budget();
-                            ui.label(egui::RichText::new("Machine profile").strong());
-                            ui.label(format!("RAM {:.1} GB, swap {:.1} GB, OOM killer: {}", m.ram_mib as f64 / 1024.0, m.swap_mib as f64 / 1024.0, m.oom_killer));
-                            ui.label(format!("VRAM {:.1} GB ({})", m.vram_mib as f64 / 1024.0, m.gpu));
-                            ui.label(format!("Headroom kept free: RAM {:.0} %, VRAM {:.0} % (learned: {} RAM / {} VRAM failures)", m.headroom_ram, m.headroom_vram, m.failures_ram, m.failures_vram));
-                            ui.label(format!("A trainer may use now: RAM {:.1} GB, VRAM {:.1} GB", bram as f64 / 1024.0, bvram as f64 / 1024.0));
-                            ui.label(egui::RichText::new(format!("{}  ·  repo {root}", m.path.display())).weak().small());
-                        });
+                    ui.label(egui::RichText::new(format!("GPU: {}", gpu.as_deref().unwrap_or("detecting…"))).weak()).on_hover_ui(move |ui| {
+                        // read on hover only: the runner updates the learned headroom
+                        let m = gsp_core::machine::Machine::load();
+                        let (bram, bvram) = m.budget();
+                        ui.label(egui::RichText::new("Machine profile").strong());
+                        ui.label(format!("RAM {:.1} GB, swap {:.1} GB, OOM killer: {}", m.ram_mib as f64 / 1024.0, m.swap_mib as f64 / 1024.0, m.oom_killer));
+                        ui.label(format!("VRAM {:.1} GB ({})", m.vram_mib as f64 / 1024.0, m.gpu));
+                        ui.label(format!(
+                            "Headroom kept free: RAM {:.0} %, VRAM {:.0} % (learned: {} RAM / {} VRAM failures)",
+                            m.headroom_ram, m.headroom_vram, m.failures_ram, m.failures_vram
+                        ));
+                        ui.label(format!("A trainer may use now: RAM {:.1} GB, VRAM {:.1} GB", bram as f64 / 1024.0, bvram as f64 / 1024.0));
+                        ui.label(egui::RichText::new(format!("{}  ·  repo {root}", m.path.display())).weak().small());
+                    });
                 });
             });
             if let Some(e) = &sh.load_error {

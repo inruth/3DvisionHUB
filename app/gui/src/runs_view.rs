@@ -4,8 +4,8 @@ use crate::{rel, Shared};
 use eframe::egui::{self, RichText};
 use gsp_core::plan::Request;
 use gsp_core::runs::{self, RunDetail, RunSummary};
-use serde_json::Value as J;
 use indexmap::IndexMap;
+use serde_json::Value as J;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -82,7 +82,13 @@ fn short(id: &str) -> &str {
 
 fn fmt_secs(x: f64) -> String {
     let x = x.max(0.0) as u64;
-    if x >= 3600 { format!("{}h{:02}m", x / 3600, (x % 3600) / 60) } else if x >= 60 { format!("{}m{:02}s", x / 60, x % 60) } else { format!("{x}s") }
+    if x >= 3600 {
+        format!("{}h{:02}m", x / 3600, (x % 3600) / 60)
+    } else if x >= 60 {
+        format!("{}m{:02}s", x / 60, x % 60)
+    } else {
+        format!("{x}s")
+    }
 }
 
 fn elapsed_since(iso: &str) -> Option<f64> {
@@ -97,9 +103,8 @@ pub fn request_from_record(root: &Path, rec: &J, exact_profile: bool) -> Request
     let map = |k: &str| -> indexmap::IndexMap<String, String> {
         rec.get(k).and_then(J::as_object).map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect()).unwrap_or_default()
     };
-    let list = |k: &str| -> Vec<String> {
-        rec.get(k).and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).map(str::to_string).collect()).unwrap_or_default()
-    };
+    let list =
+        |k: &str| -> Vec<String> { rec.get(k).and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).map(str::to_string).collect()).unwrap_or_default() };
     let sel = map("select");
     Request {
         pipeline,
@@ -157,8 +162,7 @@ impl RunsView {
             // default log: the running node, else the last node that ran
             if self.log_sel.is_none() || self.log_auto {
                 if let Some(d) = &self.detail {
-                    let pick = d.nodes.iter().find(|(n, _)| s(n, "state") == "running")
-                        .or_else(|| d.nodes.iter().rev().find(|(_, st)| st.is_some()));
+                    let pick = d.nodes.iter().find(|(n, _)| s(n, "state") == "running").or_else(|| d.nodes.iter().rev().find(|(_, st)| st.is_some()));
                     let new = pick.map(|(n, _)| format!("{}/{}", s(n, "out"), s(n, "entry")));
                     if new != self.log_sel {
                         self.log_sel = new;
@@ -169,10 +173,15 @@ impl RunsView {
         }
         if self.compare_mode && due(&self.last_compare, every.max(Duration::from_secs(2))) {
             self.last_compare = Some(Instant::now());
-            self.compare_cache = self.compare.iter().filter_map(|d| runs::detail(d)).map(|d| {
-                let m = runs::metrics(&d);
-                (d, m)
-            }).collect();
+            self.compare_cache = self
+                .compare
+                .iter()
+                .filter_map(|d| runs::detail(d))
+                .map(|d| {
+                    let m = runs::metrics(&d);
+                    (d, m)
+                })
+                .collect();
         }
         if due(&self.last_log, LIVE) {
             self.last_log = Some(Instant::now());
@@ -219,18 +228,28 @@ impl RunsView {
                         continue;
                     }
                     let sel = self.selected.as_ref() == Some(&r.dir);
-                    let resp = ui.horizontal(|ui| {
-                        if self.compare_mode {
-                            let mut on = self.compare.contains(&r.dir);
-                            if ui.checkbox(&mut on, "").changed() {
-                                if on { self.compare.push(r.dir.clone()) } else { self.compare.retain(|d| d != &r.dir) }
-                                self.last_compare = None;
+                    let resp = ui
+                        .horizontal(|ui| {
+                            if self.compare_mode {
+                                let mut on = self.compare.contains(&r.dir);
+                                if ui.checkbox(&mut on, "").changed() {
+                                    if on {
+                                        self.compare.push(r.dir.clone())
+                                    } else {
+                                        self.compare.retain(|d| d != &r.dir)
+                                    }
+                                    self.last_compare = None;
+                                }
                             }
-                        }
-                        ui.selectable_label(sel, RichText::new(&r.name).color(style::state_color(&r.state)))
-                    }).inner;
+                            ui.selectable_label(sel, RichText::new(&r.name).color(style::state_color(&r.state)))
+                        })
+                        .inner;
                     let stem = Path::new(&r.pipeline).file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
-                    ui.label(RichText::new(format!("   {}  ·  {}  ·  {}", r.state, stem, r.started.get(..16).unwrap_or(&r.started).replace('T', " "))).small().weak());
+                    ui.label(
+                        RichText::new(format!("   {}  ·  {}  ·  {}", r.state, stem, r.started.get(..16).unwrap_or(&r.started).replace('T', " ")))
+                            .small()
+                            .weak(),
+                    );
                     if resp.clicked() {
                         clicked = Some(r.dir.clone());
                     }
@@ -281,10 +300,16 @@ impl RunsView {
                     }
                     ui.end_row();
                 };
-                setting(ui, "pipeline", &|r| Path::new(s(r.get("pipeline").unwrap_or(&J::Null), "path")).file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default());
+                setting(ui, "pipeline", &|r| {
+                    Path::new(s(r.get("pipeline").unwrap_or(&J::Null), "path")).file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default()
+                });
                 setting(ui, "trainer", &|r| short(r.pointer("/select/trainers").and_then(J::as_str).unwrap_or("")).to_string());
-                setting(ui, "enabled", &|r| r.get("enable").and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).collect::<Vec<_>>().join(" ")).unwrap_or_default());
-                setting(ui, "set", &|r| r.get("set").and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).collect::<Vec<_>>().join(" ")).unwrap_or_default());
+                setting(ui, "enabled", &|r| {
+                    r.get("enable").and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+                });
+                setting(ui, "set", &|r| {
+                    r.get("set").and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+                });
                 setting(ui, "started", &|r| s(r, "started").get(..16).unwrap_or("").replace('T', " "));
                 let mut group = "";
                 for (g, label, key, better) in runs::HEADLINE {
@@ -301,7 +326,8 @@ impl RunsView {
                         runs::Better::Higher => vals.iter().flatten().copied().reduce(f64::max),
                         runs::Better::Lower => vals.iter().flatten().copied().reduce(f64::min),
                         runs::Better::Neither => None,
-                    }.filter(|_| vals.iter().flatten().count() > 1);
+                    }
+                    .filter(|_| vals.iter().flatten().count() > 1);
                     ui.label(format!("   {label}")).on_hover_text(*key);
                     for v in &vals {
                         match v {
@@ -387,11 +413,19 @@ impl RunsView {
             };
             row("pipeline", s(rec.get("pipeline").unwrap_or(&J::Null), "path").to_string());
             row("platform / profile", format!("{} / {}   {}", short(s(rec, "platform")), short(s(rec, "profile")), s(rec, "gpu")));
-            let sel: Vec<String> = rec.get("select").and_then(J::as_object).map(|m| m.iter().filter(|(k, _)| *k != "platform" && *k != "profiles").map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or(""))).collect()).unwrap_or_default();
+            let sel: Vec<String> = rec
+                .get("select")
+                .and_then(J::as_object)
+                .map(|m| m.iter().filter(|(k, _)| *k != "platform" && *k != "profiles").map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or(""))).collect())
+                .unwrap_or_default();
             if !sel.is_empty() {
                 row("modules", sel.join("  "));
             }
-            let inputs: Vec<String> = rec.get("inputs").and_then(J::as_object).map(|m| m.iter().map(|(k, v)| format!("{k}={}", rel(&sh.root, Path::new(v.as_str().unwrap_or(""))))).collect()).unwrap_or_default();
+            let inputs: Vec<String> = rec
+                .get("inputs")
+                .and_then(J::as_object)
+                .map(|m| m.iter().map(|(k, v)| format!("{k}={}", rel(&sh.root, Path::new(v.as_str().unwrap_or(""))))).collect())
+                .unwrap_or_default();
             row("inputs", inputs.join("\n"));
             if let Some(p) = rec.get("preset").and_then(J::as_str) {
                 row("preset", p.to_string());
@@ -403,16 +437,29 @@ impl RunsView {
             if let Some(f) = rec.get("from").and_then(J::as_str) {
                 row("resumed from", f.to_string());
             }
-            row("git", format!("{} {}{}", s(&git, "branch"), commit.get(..8).unwrap_or(commit), if git.get("dirty") == Some(&J::Bool(true)) { " (uncommitted changes)" } else { "" }));
+            row(
+                "git",
+                format!(
+                    "{} {}{}",
+                    s(&git, "branch"),
+                    commit.get(..8).unwrap_or(commit),
+                    if git.get("dirty") == Some(&J::Bool(true)) { " (uncommitted changes)" } else { "" }
+                ),
+            );
             row("time", format!("{}  to  {}   ({dur})", started.replace('T', " "), finished.unwrap_or("…").replace('T', " ")));
-            row("runner", format!("{} pid {} on {}", s(rec, "runner").if_empty("bin/gsp"), rec.get("pid").map(|p| p.to_string()).unwrap_or_default(), s(rec, "host")));
+            row(
+                "runner",
+                format!("{} pid {} on {}", s(rec, "runner").if_empty("bin/gsp"), rec.get("pid").map(|p| p.to_string()).unwrap_or_default(), s(rec, "host")),
+            );
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let live = d.state == "running" || d.nodes.iter().any(|(_, st)| st.as_ref().map(|st| s(st, "state") == "running").unwrap_or(false) && d.state != "cancelled");
+            let live = d.state == "running"
+                || d.nodes.iter().any(|(_, st)| st.as_ref().map(|st| s(st, "state") == "running").unwrap_or(false) && d.state != "cancelled");
             if live {
                 if !self.confirm_stop {
-                    if ui.button(RichText::new("■ Stop").color(RED)).on_hover_text("SIGTERM to the runner; it stops the running step's process group").clicked() {
+                    if ui.button(RichText::new("■ Stop").color(RED)).on_hover_text("SIGTERM to the runner; it stops the running step's process group").clicked()
+                    {
                         self.confirm_stop = true;
                     }
                 } else {
@@ -561,11 +608,16 @@ impl RunsView {
                         }
                         let secs = st.get("seconds").and_then(J::as_f64).or_else(|| (state == "running").then(|| elapsed_since(s(st, "started"))).flatten());
                         ui.label(secs.map(fmt_secs).unwrap_or_default());
-                        let mut res: Vec<String> = st.get("metrics").and_then(J::as_object).map(|m| m.iter().map(|(k, v)| format!("{k}={v}")).collect()).unwrap_or_default();
+                        let mut res: Vec<String> =
+                            st.get("metrics").and_then(J::as_object).map(|m| m.iter().map(|(k, v)| format!("{k}={v}")).collect()).unwrap_or_default();
                         if let Some(e) = st.get("error").and_then(J::as_str) {
                             res.push(format!("[{e}]"));
                         }
-                        ui.label(RichText::new(res.join("  ")).color(if st.get("error").is_some_and(|e| !e.is_null()) { RED } else { ui.visuals().text_color() }));
+                        ui.label(RichText::new(res.join("  ")).color(if st.get("error").is_some_and(|e| !e.is_null()) {
+                            RED
+                        } else {
+                            ui.visuals().text_color()
+                        }));
                     }
                     None => {
                         for _ in 0..4 {
@@ -632,6 +684,10 @@ trait IfEmpty {
 
 impl IfEmpty for str {
     fn if_empty<'a>(&'a self, d: &'a str) -> &'a str {
-        if self.is_empty() { d } else { self }
+        if self.is_empty() {
+            d
+        } else {
+            self
+        }
     }
 }
