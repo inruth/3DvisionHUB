@@ -19,7 +19,10 @@ ros2bag with a `PointCloud2` topic plus a TUM trajectory of that LiDAR; no rig n
 4. **Place** submaps one by one against everything placed so far (blurred wall image, FFT
    correlation; heading ± `max_rot` around the previous correction, position ± `max_shift`).
 5. **Pose graph** (x, y, heading): neighbours tied loosely, every matching pair tied tightly,
-   Cauchy loss so wrong matches are outvoted.
+   Cauchy loss so wrong matches are outvoted. A pair is only matched when enough of one
+   submap's walls lie near the other's to reach `min_score` (checked on a 1 m grid), and the
+   correlation covers only the area the submap can move into, so time grows about linearly with
+   the length of the walk instead of with its square.
 6. Correction interpolated in time per trajectory pose.
 
 ## Check
@@ -32,5 +35,5 @@ walls should collapse into one room. If they don't, try a longer `submap_s` or a
 - One floor. Ramps / stairs / several storeys need a 3D version.
 - Placement is sequential: a long stretch with nothing to match (corridor, open field) keeps the
   previous correction (printed per submap).
-- Tested on an indoor 360 + LiDAR walk: LIO heading drifted up to 47°; after solving 55 of 63
+- Tested on an indoor 360 + LiDAR walk: LIO heading drifted up to 47°; after solving 52 of 63
   loop matches agreed and duplicate wall cells fell 23 %.

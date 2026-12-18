@@ -3,6 +3,12 @@
 Notable changes per release. Versions follow `app/Cargo.toml`; downloads are on the
 [Releases](https://github.com/inruth/3DvisionHUB/releases) page.
 
+## Unreleased
+
+- `slam.loop2d`: loop matching only tries submap pairs close enough to match and correlates only
+  the area a submap can move into; about 2x faster on short walks and close to linear in time
+  on long ones (was quadratic).
+
 ## 0.4.0 (2026-12-16)
 
 - Sample dataset: `scripts/get-sample.sh` downloads a small cut of the CC BY 4.0 single-tree
