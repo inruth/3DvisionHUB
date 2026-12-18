@@ -2,55 +2,80 @@
 first, so held-out exposure differences are not scored), SSIM map averaged over the mask, LPIPS (VGG) with the
 masked area black in both images. GT is resized to the render size if they differ.
 Per-view rows -> per_view.json; summary (+ per first sub-folder, e.g. per rig view) -> summary.json.
+Images are read and resized on worker threads while the GPU scores the previous ones; all the maths
+runs on the GPU.
 """
 import json, os
+from concurrent.futures import ThreadPoolExecutor
 import gsp
 import numpy as np, cv2, torch
 from torchmetrics.functional.image import structural_similarity_index_measure as ssim_fn
 
 E = os.environ
 REN, TEST, OUT = E['GSP_IN_RENDERS'], E['GSP_IN_TEST'], E['GSP_OUT']
+MAX_W = int(E['GSP_P_MAX_WIDTH'])
 lp = None
 if E['GSP_P_LPIPS'] == '1':
     from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
-    lp = LearnedPerceptualImagePatchSimilarity(net_type='vgg', normalize=True).cuda()
-t = lambda a: torch.tensor(a, dtype=torch.float32, device='cuda').permute(2, 0, 1)[None]
+    lp = LearnedPerceptualImagePatchSimilarity(net_type='vgg', normalize=True).cuda().net.eval()
 
 img_root = os.path.join(TEST, 'images')
-rows = []
-n_total = sum(len(fs) for _, _, fs in os.walk(img_root, followlinks=True))
+files = []
 for r, _, fs in os.walk(img_root, followlinks=True):
-    for f in sorted(fs):
-        gsp.progress(len(rows), n_total, 'images')
-        rel = os.path.relpath(os.path.join(r, f), img_root)
-        pr_path = os.path.join(REN, os.path.splitext(rel)[0] + '.png')
-        if not os.path.exists(pr_path):
-            raise SystemExit(f'missing render for {rel}')
-        pr = cv2.imread(pr_path)
-        mw = int(E['GSP_P_MAX_WIDTH'])
-        if mw and pr.shape[1] > mw:
-            pr = cv2.resize(pr, (mw, round(pr.shape[0] * mw / pr.shape[1])), interpolation=cv2.INTER_AREA)
-        pr = pr[..., ::-1] / 255.0
-        h, w = pr.shape[:2]
-        gt = cv2.resize(cv2.imread(os.path.join(img_root, rel)), (w, h), interpolation=cv2.INTER_AREA)[..., ::-1] / 255.0
-        mp = os.path.join(TEST, 'masks', rel + '.png')
-        m = (cv2.resize(cv2.imread(mp, 0), (w, h), interpolation=cv2.INTER_NEAREST) > 127
-             if os.path.exists(mp) else np.ones((h, w), bool))
-        pr, gt = pr * m[..., None], gt * m[..., None]
-        psnr = -10 * np.log10(max(((pr - gt)[m] ** 2).mean(), 1e-10))
-        # colour-corrected PSNR: best per-view affine colour map render -> GT (least squares over the
-        # mask) first, so an exposure / white-balance difference of the held-out photo is not scored
-        X = np.concatenate([pr[m], np.ones((int(m.sum()), 1))], 1)
-        A = np.linalg.lstsq(X, gt[m], rcond=None)[0]
-        psnr_cc = -10 * np.log10(max(((np.clip(X @ A, 0, 1) - gt[m]) ** 2).mean(), 1e-10))
-        _, smap = ssim_fn(t(pr), t(gt), data_range=1.0, return_full_image=True)
-        row = {'image': rel, 'psnr': float(psnr), 'psnr_cc': float(psnr_cc), 'ssim': float(smap.mean(1)[0].cpu().numpy()[m].mean()),
-               'valid_frac': float(m.mean())}
-        if lp is not None:
-            with torch.no_grad():
-                row['lpips'] = lp(t(pr), t(gt)).item()
-        rows.append(row)
+    files += [os.path.relpath(os.path.join(r, f), img_root) for f in sorted(fs)]
 
+
+def load(rel):
+    """Render, GT (resized to the render) and mask as uint8 / bool arrays, RGB."""
+    pr_path = os.path.join(REN, os.path.splitext(rel)[0] + '.png')
+    pr = cv2.imread(pr_path)
+    if pr is None:
+        raise SystemExit(f'missing render for {rel}')
+    if MAX_W and pr.shape[1] > MAX_W:
+        pr = cv2.resize(pr, (MAX_W, round(pr.shape[0] * MAX_W / pr.shape[1])), interpolation=cv2.INTER_AREA)
+    h, w = pr.shape[:2]
+    gt = cv2.resize(cv2.imread(os.path.join(img_root, rel)), (w, h), interpolation=cv2.INTER_AREA)
+    mp = os.path.join(TEST, 'masks', rel + '.png')
+    m = (cv2.resize(cv2.imread(mp, 0), (w, h), interpolation=cv2.INTER_NEAREST) > 127
+         if os.path.exists(mp) else np.ones((h, w), bool))
+    return rel, np.ascontiguousarray(pr[..., ::-1]), np.ascontiguousarray(gt[..., ::-1]), m
+
+
+def gpu(a):
+    return torch.from_numpy(a).cuda(non_blocking=True)
+
+
+@torch.no_grad()
+def score(rel, pr, gt, m):
+    m = gpu(m)
+    mf = m[None].float()
+    pr = gpu(pr).permute(2, 0, 1).float().div_(255) * mf                # 3 x H x W, masked area black
+    gt = gpu(gt).permute(2, 0, 1).float().div_(255) * mf
+    P, G = pr[:, m].T.double(), gt[:, m].T.double()                    # mask pixels x 3
+    psnr = -10 * torch.log10(((P - G) ** 2).mean().clamp_min(1e-10))
+    # colour-corrected PSNR: best per-view affine colour map render -> GT (least squares over the
+    # mask) first, so an exposure / white-balance difference of the held-out photo is not scored.
+    # Normal equations (4 x 4) solved by minimum-norm least squares, as lstsq on the pixels would.
+    X = torch.cat([P, torch.ones_like(P[:, :1])], 1)
+    A = torch.from_numpy(np.linalg.lstsq((X.T @ X).cpu().numpy(), (X.T @ G).cpu().numpy(), rcond=None)[0]).cuda()
+    psnr_cc = -10 * torch.log10(((X @ A).clamp(0, 1) - G).pow(2).mean().clamp_min(1e-10))
+    _, smap = ssim_fn(pr[None], gt[None], data_range=1.0, return_full_image=True)
+    row = {'image': rel, 'psnr': float(psnr), 'psnr_cc': float(psnr_cc), 'ssim': float(smap[0].mean(0)[m].mean()),
+           'valid_frac': float(m.float().mean())}
+    if lp is not None:
+        row['lpips'] = float(lp(pr[None], gt[None], normalize=True))
+    return row
+
+
+rows, AHEAD = [], 8
+with ThreadPoolExecutor(4) as pool:                                 # reads ahead while the GPU works
+    pending = [pool.submit(load, f) for f in files[:AHEAD]]
+    for k in range(len(files)):
+        item = pending.pop(0).result()
+        if k + AHEAD < len(files):
+            pending.append(pool.submit(load, files[k + AHEAD]))
+        gsp.progress(len(rows), len(files), 'images')
+        rows.append(score(*item))
 
 def summarize(rs):
     ps = np.array([r['psnr'] for r in rs])

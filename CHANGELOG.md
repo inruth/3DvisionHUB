@@ -8,6 +8,8 @@ Notable changes per release. Versions follow `app/Cargo.toml`; downloads are on 
 - `slam.loop2d`: loop matching only tries submap pairs close enough to match and correlates only
   the area a submap can move into; about 2x faster on short walks and close to linear in time
   on long ones (was quadratic).
+- `eval.masked_metrics`: images are read on worker threads while the GPU scores, and the colour fit
+  runs on the GPU; about 1.7x faster (208 views: 78 s -> 45 s), same scores.
 
 ## 0.4.0 (2026-12-16)
 
