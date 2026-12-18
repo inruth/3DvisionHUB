@@ -3,7 +3,7 @@
 Notable changes per release. Versions follow `app/Cargo.toml`; downloads are on the
 [Releases](https://github.com/inruth/sensorloom/releases) page.
 
-## Unreleased
+## 0.6.0 (2026-12-18)
 
 - **New name: Sensorloom** (was 3DvisionHUB / GSP Studio). Everything is renamed, including the
   module protocol, so modules written for an earlier version need the same renames:
