@@ -28,7 +28,9 @@ def dataset(root, frames=10, views=2):
 
 
 def split(src, out, every=4, group=r'(\d+)\.jpg$', test=''):
-    env = dict(os.environ, LOOM_ROOT=ROOT, LOOM_IN_DATASET=str(src), LOOM_OUT=str(out), LOOM_P_EVERY=str(every), LOOM_P_GROUP_REGEX=group, LOOM_P_TEST_REGEX=test)
+    env = dict(
+        os.environ, LOOM_ROOT=ROOT, LOOM_IN_DATASET=str(src), LOOM_OUT=str(out), LOOM_P_EVERY=str(every), LOOM_P_GROUP_REGEX=group, LOOM_P_TEST_REGEX=test
+    )
     r = subprocess.run([sys.executable, SCRIPT], env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     return {side: [i['name'] for i in read_model(os.path.join(out, side, 'sparse', '0'))[1]] for side in ('train', 'test')}
