@@ -277,7 +277,7 @@ impl eframe::App for Studio {
         self.new_run.reap(sh);
         let checking = sh.doctor.lock().unwrap().running;
         self.screenshot(ui.ctx());
-        let busy = self.tab == Tab::Runs || self.new_run.has_children() || checking;
+        let busy = (self.tab == Tab::Runs && self.runs.live()) || self.new_run.has_children() || checking;
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(if busy { 500 } else { 2000 }));
     }
 }

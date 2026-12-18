@@ -7,7 +7,7 @@ use gsp_core::runs::{self, RunDetail, RunSummary};
 use serde_json::Value as J;
 use indexmap::IndexMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 pub struct RunsView {
     runs: Vec<RunSummary>,
@@ -21,6 +21,11 @@ pub struct RunsView {
     log_auto: bool,
     log_text: String,
     last_log: Option<Instant>,
+    /// size and modification time of the log file last read: re-read only when they change
+    log_stamp: Option<(PathBuf, u64, SystemTime)>,
+    /// the selected run's splats (node, file, MB), rebuilt with the detail
+    splats: Vec<(String, PathBuf, f64)>,
+    splats_dirty: bool,
     confirm_stop: bool,
     filter: String,
     /// runners started from here (resume); handed to NewRun for exit reporting
@@ -44,6 +49,9 @@ impl Default for RunsView {
             log_auto: true,
             log_text: String::new(),
             last_log: None,
+            log_stamp: None,
+            splats: vec![],
+            splats_dirty: true,
             confirm_stop: false,
             filter: String::new(),
             started: vec![],
@@ -54,6 +62,11 @@ impl Default for RunsView {
         }
     }
 }
+
+/// How often to look again: quickly while something runs, slowly otherwise (a run started from a
+/// terminal still shows up within a few seconds).
+const LIVE: Duration = Duration::from_millis(500);
+const IDLE: Duration = Duration::from_secs(5);
 
 fn due(t: &Option<Instant>, every: Duration) -> bool {
     t.map(|t| t.elapsed() >= every).unwrap_or(true)
@@ -111,7 +124,14 @@ impl RunsView {
         self.log_sel = None;
         self.log_auto = true;
         self.log_text.clear();
+        self.log_stamp = None;
+        self.splats_dirty = true;
         self.confirm_stop = false;
+    }
+
+    /// Is any listed run still running? Then the tab refreshes (and repaints) often.
+    pub fn live(&self) -> bool {
+        self.runs.iter().any(|r| r.state == "running") || self.detail.as_ref().is_some_and(|d| d.state == "running")
     }
 
     /// Open Compare with these run folders ticked (gsp-studio --compare ...).
@@ -122,16 +142,18 @@ impl RunsView {
     }
 
     fn refresh(&mut self, root: &Path) {
-        if due(&self.last_list, Duration::from_secs(1)) {
+        let every = if self.live() { LIVE } else { IDLE };
+        if due(&self.last_list, every.max(Duration::from_secs(1))) {
             self.runs = runs::list(root);
             self.last_list = Some(Instant::now());
             if self.selected.is_none() {
                 self.selected = self.runs.first().map(|r| r.dir.clone());
             }
         }
-        if due(&self.last_detail, Duration::from_millis(500)) {
+        if due(&self.last_detail, every) {
             self.detail = self.selected.as_ref().and_then(|d| runs::detail(d));
             self.last_detail = Some(Instant::now());
+            self.splats_dirty = true;
             // default log: the running node, else the last node that ran
             if self.log_sel.is_none() || self.log_auto {
                 if let Some(d) = &self.detail {
@@ -145,22 +167,28 @@ impl RunsView {
                 }
             }
         }
-        if self.compare_mode && due(&self.last_compare, Duration::from_secs(2)) {
+        if self.compare_mode && due(&self.last_compare, every.max(Duration::from_secs(2))) {
             self.last_compare = Some(Instant::now());
             self.compare_cache = self.compare.iter().filter_map(|d| runs::detail(d)).map(|d| {
                 let m = runs::metrics(&d);
                 (d, m)
             }).collect();
         }
-        if due(&self.last_log, Duration::from_millis(500)) {
+        if due(&self.last_log, LIVE) {
             self.last_log = Some(Instant::now());
-            self.log_text = match (&self.selected, &self.log_sel) {
-                (Some(dir), Some(sel)) => {
-                    let p = if sel == "runner" { dir.join("runner.log") } else { dir.join(format!("{sel}.log")) };
-                    runs::tail(&p, 256 * 1024)
-                }
-                _ => String::new(),
+            let path = match (&self.selected, &self.log_sel) {
+                (Some(dir), Some(sel)) => Some(if sel == "runner" { dir.join("runner.log") } else { dir.join(format!("{sel}.log")) }),
+                _ => None,
             };
+            // a stat is cheap; reading 256 KB and laying it out again is not
+            let stamp = path.as_ref().and_then(|p| {
+                let m = p.metadata().ok()?;
+                Some((p.clone(), m.len(), m.modified().ok()?))
+            });
+            if stamp.is_none() || stamp != self.log_stamp {
+                self.log_text = path.as_ref().map(|p| runs::tail(p, 256 * 1024)).unwrap_or_default();
+                self.log_stamp = stamp;
+            }
         }
     }
 
@@ -437,30 +465,37 @@ impl RunsView {
             }
         });
 
-        // the splats this run made (trainer and cleanup outputs of type splat_ply), newest step last
-        let splats: Vec<(String, PathBuf)> = d
-            .nodes
-            .iter()
-            .filter(|(n, _)| matches!(s(n, "state"), "ok" | "reused"))
-            .flat_map(|(n, _)| {
-                let out = d.dir.join(s(n, "out"));
-                sh.mods
-                    .map
-                    .get(s(n, "module"))
-                    .and_then(|m| m.entries.get(s(n, "entry")))
-                    .map(|e| e.outputs.values().filter(|o| o.kind == "splat_ply").map(|o| out.join(&o.path)).collect::<Vec<_>>())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|p| p.is_file())
-                    .map(|p| (s(n, "id").to_string(), p))
-                    .collect::<Vec<_>>()
-            })
-            .collect();
+        // the splats this run made (trainer and cleanup outputs of type splat_ply), newest step last;
+        // looked up again only when the detail was re-read
+        if self.splats_dirty {
+            self.splats_dirty = false;
+            self.splats = d
+                .nodes
+                .iter()
+                .filter(|(n, _)| matches!(s(n, "state"), "ok" | "reused"))
+                .flat_map(|(n, _)| {
+                    let out = d.dir.join(s(n, "out"));
+                    sh.mods
+                        .map
+                        .get(s(n, "module"))
+                        .and_then(|m| m.entries.get(s(n, "entry")))
+                        .map(|e| e.outputs.values().filter(|o| o.kind == "splat_ply").map(|o| out.join(&o.path)).collect::<Vec<_>>())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|p| p.is_file())
+                        .map(|p| {
+                            let mb = p.metadata().map(|m| m.len() as f64 / 1e6).unwrap_or(0.0);
+                            (s(n, "id").to_string(), p, mb)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+        }
+        let splats = self.splats.clone();
         if !splats.is_empty() {
             ui.add_space(4.0);
             egui::Grid::new("splats").num_columns(4).spacing([10.0, 4.0]).show(ui, |ui| {
-                for (node, p) in &splats {
-                    let mb = p.metadata().map(|m| m.len() as f64 / 1e6).unwrap_or(0.0);
+                for (node, p, mb) in &splats {
                     ui.label(RichText::new(format!("splat from {node}")).strong());
                     ui.label(RichText::new(format!("{}  ({mb:.0} MB)", rel(&sh.root, p))).monospace().weak());
                     if ui

@@ -12,6 +12,8 @@ Notable changes per release. Versions follow `app/Cargo.toml`; downloads are on 
   runs on the GPU; about 1.7x faster (208 views: 78 s -> 45 s), same scores.
 - Releases: only the 3 newest app releases are kept; publishing a new one deletes older
   releases (their git tags stay). The sample dataset release is not affected.
+- GSP Studio: the Runs tab refreshes every 5 s when nothing is running (every 0.5 s while a run
+  is), re-reads a log only when it changed, and looks up the run's splats only on refresh.
 
 ## 0.4.0 (2026-12-16)
 
