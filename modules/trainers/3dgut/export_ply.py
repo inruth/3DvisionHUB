@@ -1,7 +1,8 @@
 """Export a 3DGRUT/3DGUT checkpoint to a standard 3DGS .ply (SuperSplat, SIBR, Inria tools).
 
-  python export_ply.py <ckpt.pt> <out.ply>
+python export_ply.py <ckpt.pt> <out.ply>
 """
+
 import sys
 import torch
 from threedgrut.model.model import MixtureOfGaussians

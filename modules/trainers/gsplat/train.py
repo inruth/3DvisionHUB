@@ -7,11 +7,22 @@ Options: exposure (per-image 3x4 colour transform), depth_weight (L1 on inverse 
 dataset has depths/, like Inria's), pose_opt (one rigid correction per capture moment),
 freespace_weight (opacity penalty on Gaussians in LiDAR free space, lib/gsp_freespace.py).
 """
-import ctypes, glob, json, math, os, re, sys, time
+
+import ctypes
+import glob
+import json
+import math
+import os
+import re
+import sys
+import time
+
 # big buffers via mmap, so decoded images are returned to the OS when freed (glibc keeps them otherwise)
-ctypes.CDLL('libc.so.6').mallopt(-3, 1 << 20)   # M_MMAP_THRESHOLD
-import numpy as np, torch
+ctypes.CDLL('libc.so.6').mallopt(-3, 1 << 20)  # M_MMAP_THRESHOLD
+import numpy as np
+import torch
 import gsp
+
 E = os.environ
 sys.path.insert(0, os.path.join(E['GSP_ROOT'], 'lib'))
 sys.path.insert(0, os.path.join(E['GSP_VENDOR'], 'gaussian-splatting'))
@@ -31,7 +42,8 @@ MODEL = os.path.join(OUT, 'model')
 CK_EVERY, START = int(P('checkpoint_every')), P('start_checkpoint')
 EXPO, POSE, DEPTH_W = P('exposure') == '1', P('pose_opt') == '1', float(P('depth_weight'))
 FREE_W = float(P('freespace_weight'))
-torch.manual_seed(0); np.random.seed(0)
+torch.manual_seed(0)
+np.random.seed(0)
 dev = 'cuda'
 
 # ---- data
@@ -50,19 +62,20 @@ print(f'{len(cams)} images at {cams[0][3]}x{cams[0][4]} on {DEV}, scene scale {s
 # ---- options
 depths = None
 if (DEPTH_W > 0 or FREE_W > 0) and not os.path.isdir(os.path.join(DS, 'depths')):
-    print(f'depth_weight {DEPTH_W} / freespace_weight {FREE_W} but the dataset has no depths/ '
-          '(enable the depth step); no depth or free-space loss')
+    print(f'depth_weight {DEPTH_W} / freespace_weight {FREE_W} but the dataset has no depths/ (enable the depth step); no depth or free-space loss')
     DEPTH_W = FREE_W = 0.0
 if DEPTH_W > 0:
     dd = os.path.join(DS, 'depths')
     import cv2
+
     dunit = json.load(open(os.path.join(dd, 'depth_params.json')))['scale'] / 65536.0
     depths = [cv2.imread(os.path.join(dd, os.path.splitext(c[0])[0] + '.png'), cv2.IMREAD_UNCHANGED) for c in cams]
-    print(f'depth maps {depths[0].shape[1]}x{depths[0].shape[0]}, weight {DEPTH_W} -> {DEPTH_W / 100}, '
-          f'{np.mean([(d > 0).mean() for d in depths]):.1%} of pixels')
+    print(
+        f'depth maps {depths[0].shape[1]}x{depths[0].shape[0]}, weight {DEPTH_W} -> {DEPTH_W / 100}, {np.mean([(d > 0).mean() for d in depths]):.1%} of pixels'
+    )
 if EXPO:
     exposure = torch.nn.Parameter(torch.eye(3, 4, device=dev)[None].repeat(len(cams), 1, 1))
-    opt_exp = torch.optim.SparseAdam([exposure], lr=1e-2)   # row-sparse: dense Adam drifts every image's
+    opt_exp = torch.optim.SparseAdam([exposure], lr=1e-2)  # row-sparse: dense Adam drifts every image's
     # transform on every step from stale momentum (each image is seen once per ~N steps) and diverged
 if POSE:
     rx = re.compile(P('pose_group_regex'))
@@ -70,10 +83,9 @@ if POSE:
     gid = {k: j for j, k in enumerate(dict.fromkeys(keys))}
     cam_group = torch.tensor([gid[k] for k in keys], device=dev)
     c2w = torch.linalg.inv(Vs)
-    g_center = torch.zeros(len(gid), 3, device=dev).index_add_(0, cam_group, c2w[:, :3, 3]) \
-        / torch.bincount(cam_group, minlength=len(gid))[:, None]
-    pose = torch.nn.Parameter(torch.zeros(len(gid), 6, device=dev))          # rotation vector, translation
-    opt_pose = torch.optim.SparseAdam([pose], lr=float(P('pose_lr')))      # row-sparse, see exposure
+    g_center = torch.zeros(len(gid), 3, device=dev).index_add_(0, cam_group, c2w[:, :3, 3]) / torch.bincount(cam_group, minlength=len(gid))[:, None]
+    pose = torch.nn.Parameter(torch.zeros(len(gid), 6, device=dev))  # rotation vector, translation
+    opt_pose = torch.optim.SparseAdam([pose], lr=float(P('pose_lr')))  # row-sparse, see exposure
     print(f'pose refinement: {len(gid)} groups ({len(cams) / len(gid):.1f} images each), lr {P("pose_lr")}')
 
 
@@ -85,38 +97,43 @@ def skew(v):
 def viewmat(i):
     """world->camera of image i, with its group's rigid correction (about the group centre)."""
     if not POSE:
-        return Vs[i:i + 1]
+        return Vs[i : i + 1]
     g = cam_group[i]
     R = torch.linalg.matrix_exp(skew(pose[g, :3]))
     Rc, C = c2w[i, :3, :3], c2w[i, :3, 3]
     Rc2, C2 = R @ Rc, g_center[g] + R @ (C - g_center[g]) + pose[g, 3:]
     top = torch.cat([Rc2.T, (-Rc2.T @ C2)[:, None]], 1)
-    return torch.cat([top, torch.tensor([[0., 0, 0, 1]], device=dev)], 0)[None]
+    return torch.cat([top, torch.tensor([[0.0, 0, 0, 1]], device=dev)], 0)[None]
+
 
 # ---- init
 if 'GSP_IN_INIT' in E:
     xyz, rgb = read_ply_points(E['GSP_IN_INIT'])
 else:
     from colmap_io import read_model
+
     _, _, pts = read_model(os.path.join(DS, 'sparse/0'))
     xyz, rgb = pts[:, :3], pts[:, 3:6]
 xyz = torch.tensor(np.asarray(xyz), dtype=torch.float32, device=dev)
 freespace = None
 if FREE_W > 0:
     import gsp_freespace
+
     gsp.stage('freespace')
-    freespace = gsp_freespace.build(DS, cams, xyz, voxel=float(P('freespace_voxel')),
-                                    margin=float(P('freespace_margin')), min_hits=int(P('freespace_min_hits')))
+    freespace = gsp_freespace.build(
+        DS, cams, xyz, voxel=float(P('freespace_voxel')), margin=float(P('freespace_margin')), min_hits=int(P('freespace_min_hits'))
+    )
 rgb = torch.tensor(np.asarray(rgb), dtype=torch.float32, device=dev)
 rgb = rgb / 255.0 if rgb.max() > 1.5 else rgb
 from simple_knn._C import distCUDA2
+
 d2 = distCUDA2(xyz).clamp_min(1e-7)
 N = len(xyz)
 K_SH = (SH_DEG + 1) ** 2
 init = {
     'means': xyz,
     'scales': torch.log(torch.sqrt(d2))[:, None].repeat(1, 3),
-    'quats': torch.nn.functional.normalize(torch.rand(N, 4, device=dev), dim=-1) if STRAT == 'mcmc' else torch.tensor([1., 0, 0, 0], device=dev).repeat(N, 1),
+    'quats': torch.nn.functional.normalize(torch.rand(N, 4, device=dev), dim=-1) if STRAT == 'mcmc' else torch.tensor([1.0, 0, 0, 0], device=dev).repeat(N, 1),
     'opacities': torch.logit(torch.full((N,), 0.5 if STRAT == 'mcmc' else 0.1, device=dev)),
     'sh0': ((rgb - 0.5) / SH_C0)[:, None, :],
     'shN': torch.zeros(N, K_SH - 1, 3, device=dev),
@@ -125,11 +142,11 @@ first = 0
 if START:
     ck = torch.load(START, map_location=dev)
     init, first = ck['splats'], ck['step']
-    if STRAT == 'mcmc' and len(init['means']) > int(P('cap_max')):     # VRAM retry with a lower cap
+    if STRAT == 'mcmc' and len(init['means']) > int(P('cap_max')):  # VRAM retry with a lower cap
         keep = torch.topk(init['opacities'], int(P('cap_max'))).indices
         init = {k: v[keep] for k, v in init.items()}
     print(f'continuing from {START} (iteration {first}, {len(init["means"]):,} Gaussians)')
-if START:                                     # a retry continues the options' state too
+if START:  # a retry continues the options' state too
     with torch.no_grad():
         if EXPO and ck.get('exposure') is not None:
             exposure.copy_(ck['exposure'])
@@ -140,7 +157,7 @@ lrs = {'means': 1.6e-4 * scene_scale, 'scales': 5e-3, 'quats': 1e-3, 'opacities'
 opt = {k: torch.optim.Adam([{'params': splats[k], 'lr': lr, 'name': k}], eps=1e-15) for k, lr in lrs.items()}
 decay = 0.01 ** (1.0 / ITERS)
 for g in opt['means'].param_groups:
-    g['lr'] = lrs['means'] * decay ** first
+    g['lr'] = lrs['means'] * decay**first
 
 if STRAT == 'mcmc':
     strategy = MCMCStrategy(cap_max=int(P('cap_max')), refine_stop_iter=UNTIL)
@@ -165,14 +182,27 @@ for step in range(first, ITERS):
     if step % len(order) == len(order) - 1:
         order = np.random.permutation(len(cams))
     W, H = cams[i][3], cams[i][4]
-    gt = imgs[i].to(dev, non_blocking=True).float() / 255.0          # H W 4
+    gt = imgs[i].to(dev, non_blocking=True).float() / 255.0  # H W 4
     rgb_gt, mask = gt[..., :3], gt[..., 3:4]
     sh = min(step // 1000, SH_DEG)
     colors = torch.cat([splats['sh0'], splats['shN']], 1)
     out, alpha, info = rasterization(
-        splats['means'], splats['quats'], torch.exp(splats['scales']), torch.sigmoid(splats['opacities']), colors,
-        viewmat(i), Ks[i:i + 1], W, H, sh_degree=sh, packed=False, backgrounds=bg,
-        absgrad=False, rasterize_mode=mode, render_mode='RGB+ED' if DEPTH_W else 'RGB')
+        splats['means'],
+        splats['quats'],
+        torch.exp(splats['scales']),
+        torch.sigmoid(splats['opacities']),
+        colors,
+        viewmat(i),
+        Ks[i : i + 1],
+        W,
+        H,
+        sh_degree=sh,
+        packed=False,
+        backgrounds=bg,
+        absgrad=False,
+        rasterize_mode=mode,
+        render_mode='RGB+ED' if DEPTH_W else 'RGB',
+    )
     img = out[0, ..., :3]
     if EXPO:
         img = img @ exposure[i, :, :3].T + exposure[i, :, 3]
@@ -196,27 +226,32 @@ for step in range(first, ITERS):
         ghost = vis & freespace.lookup(splats['means'].detach())
         loss = loss + FREE_W * torch.sigmoid(splats['opacities'][ghost]).sum()
     if STRAT == 'mcmc':
-        loss = loss + float(P('opacity_reg')) * torch.sigmoid(splats['opacities']).mean() \
-                    + float(P('scale_reg')) * torch.exp(splats['scales']).mean()
+        loss = loss + float(P('opacity_reg')) * torch.sigmoid(splats['opacities']).mean() + float(P('scale_reg')) * torch.exp(splats['scales']).mean()
     loss.backward()
     if FREE_W and E.get('GSP_DEBUG') and step % 250 == 0:
-        with torch.no_grad():   # photometric vs free-space gradient on the ghosts' opacity logits
+        with torch.no_grad():  # photometric vs free-space gradient on the ghosts' opacity logits
             g, x = splats['opacities'].grad, splats['opacities']
             gp = g - FREE_W * torch.sigmoid(x) * (1 - torch.sigmoid(x)) * ghost.float()
-            print(f'dbg free {step}: {int(ghost.sum())} ghosts of {int(vis.sum())} drawn; |photo grad| median '
-                  f'ghost {gp[ghost].abs().median().item() if ghost.any() else 0:.2e} drawn {gp[vis].abs().median().item():.2e}; '
-                  f'free grad median {(FREE_W * torch.sigmoid(x) * (1 - torch.sigmoid(x)))[ghost].median().item() if ghost.any() else 0:.2e}', flush=True)
+            print(
+                f'dbg free {step}: {int(ghost.sum())} ghosts of {int(vis.sum())} drawn; |photo grad| median '
+                f'ghost {gp[ghost].abs().median().item() if ghost.any() else 0:.2e} drawn {gp[vis].abs().median().item():.2e}; '
+                f'free grad median {(FREE_W * torch.sigmoid(x) * (1 - torch.sigmoid(x)))[ghost].median().item() if ghost.any() else 0:.2e}',
+                flush=True,
+            )
     for o in opt.values():
-        o.step(); o.zero_grad(set_to_none=True)
+        o.step()
+        o.zero_grad(set_to_none=True)
     if EXPO:
-        opt_exp.param_groups[0]['lr'] = 1e-2 * 0.1 ** (step / ITERS)        # Inria: 0.01 -> 0.001
+        opt_exp.param_groups[0]['lr'] = 1e-2 * 0.1 ** (step / ITERS)  # Inria: 0.01 -> 0.001
         exposure.grad = exposure.grad.to_sparse(1)
-        opt_exp.step(); opt_exp.zero_grad(set_to_none=True)
-        with torch.no_grad():   # gauge fix: mean exposure = identity, so the scene keeps the cameras' own colours
+        opt_exp.step()
+        opt_exp.zero_grad(set_to_none=True)
+        with torch.no_grad():  # gauge fix: mean exposure = identity, so the scene keeps the cameras' own colours
             exposure -= exposure.mean(0, keepdim=True) - torch.eye(3, 4, device=dev)
     if POSE:
         pose.grad = pose.grad.to_sparse(1)
-        opt_pose.step(); opt_pose.zero_grad(set_to_none=True)
+        opt_pose.step()
+        opt_pose.zero_grad(set_to_none=True)
     for g in opt['means'].param_groups:
         g['lr'] *= decay
     if STRAT == 'mcmc':
@@ -228,15 +263,23 @@ for step in range(first, ITERS):
     if E.get('GSP_DEBUG') and step % 250 == 0:
         with torch.no_grad():
             sc = torch.exp(splats['scales']).max(-1).values
-            print(f'dbg {step}: loss {loss.item():.4f} l1 {l1.item():.4f} ssim {s.item():.3f} n {len(sc)} scale max {sc.max().item():.3f} p99 {sc.quantile(0.99).item() if len(sc)<16_000_000 else 0:.4f} opa mean {torch.sigmoid(splats["opacities"]).mean().item():.3f} lr {opt["means"].param_groups[0]["lr"]:.2e}', flush=True)
+            print(
+                f'dbg {step}: loss {loss.item():.4f} l1 {l1.item():.4f} ssim {s.item():.3f} n {len(sc)} scale max {sc.max().item():.3f} p99 {sc.quantile(0.99).item() if len(sc) < 16_000_000 else 0:.4f} opa mean {torch.sigmoid(splats["opacities"]).mean().item():.3f} lr {opt["means"].param_groups[0]["lr"]:.2e}',
+                flush=True,
+            )
     if step % 1000 == 0:
-        print(f'it {step}: loss {loss.item():.4f}, {len(splats["means"]):,} Gaussians, '
-              f'{(step - last) / max(time.time() - t0, 1e-6):.1f} it/s', flush=True)
+        print(f'it {step}: loss {loss.item():.4f}, {len(splats["means"]):,} Gaussians, {(step - last) / max(time.time() - t0, 1e-6):.1f} it/s', flush=True)
         t0, last = time.time(), step
     if CK_EVERY and step and step % CK_EVERY == 0:
-        torch.save({'splats': {k: v.detach() for k, v in splats.items()}, 'step': step + 1,
-                    'exposure': exposure.detach() if EXPO else None, 'pose': pose.detach() if POSE else None},
-                   os.path.join(MODEL, f'ckpt_{step}.pt'))
+        torch.save(
+            {
+                'splats': {k: v.detach() for k, v in splats.items()},
+                'step': step + 1,
+                'exposure': exposure.detach() if EXPO else None,
+                'pose': pose.detach() if POSE else None,
+            },
+            os.path.join(MODEL, f'ckpt_{step}.pt'),
+        )
 
 gsp.stage('export')
 sp = {k: v.detach() for k, v in splats.items()}
@@ -252,6 +295,7 @@ if POSE:
 if EXPO:
     # model/exposure.json in Inria's layout (img @ M[:, :3] + M[:, 3]); here img @ E[:, :3].T + E[:, 3]
     import gsp_exposure
+
     ex = exposure.detach().cpu().numpy()
     gsp_exposure.save(MODEL, {c[0]: np.concatenate([ex[i, :, :3].T, ex[i, :, 3:]], 1) for i, c in enumerate(cams)})
     gsp.metric('exposure_gain_spread', round(float(exposure.detach()[:, :, :3].diagonal(dim1=1, dim2=2).mean(1).std()), 4))

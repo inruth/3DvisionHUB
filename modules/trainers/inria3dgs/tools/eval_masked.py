@@ -7,7 +7,10 @@ only alpha>0 pixels, for every train and test view, and writes per-view CSV.
 
   $GSP_PY_GS modules/trainers/inria3dgs/tools/eval_masked.py -s <work dir of a train node> -m <model dir> -r <R>
 """
-import os, sys, csv
+
+import os
+import sys
+import csv
 from argparse import ArgumentParser
 import torch
 
@@ -40,6 +43,5 @@ with torch.no_grad():
     for split in ('test', 'train'):
         v = sorted(r[2] for r in rows if r[0] == split)
         if v:
-            print(f'{split:5s} n={len(v):4d}  mean {sum(v)/len(v):.2f}  median {v[len(v)//2]:.2f}  '
-                  f'p5 {v[len(v)//20]:.2f}  min {v[0]:.2f} dB')
+            print(f'{split:5s} n={len(v):4d}  mean {sum(v) / len(v):.2f}  median {v[len(v) // 2]:.2f}  p5 {v[len(v) // 20]:.2f}  min {v[0]:.2f} dB')
     print('per-view:', out)

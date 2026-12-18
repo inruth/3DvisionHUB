@@ -7,6 +7,7 @@
 
 They only print `@gsp ...` lines on stdout, so any language can do the same.
 """
+
 import time
 
 _last = 0.0

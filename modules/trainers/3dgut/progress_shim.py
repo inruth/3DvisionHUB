@@ -4,10 +4,13 @@ The rich bar draws nothing when stdout is a pipe, so the runner would see no pro
 wraps RichLogger.start_progress / log_progress to also print `@gsp` lines, then runs train.py
 unchanged. Usage (cwd = THREEDGRUT_DIR): python progress_shim.py <train.py args...>
 """
-import os, runpy, sys
 
-sys.path.insert(0, os.getcwd())          # train.py imports threedgrut from the repo folder
-import gsp                               # lib/gsp.py, on PYTHONPATH via the runner
+import os
+import runpy
+import sys
+
+sys.path.insert(0, os.getcwd())  # train.py imports threedgrut from the repo folder
+import gsp  # lib/gsp.py, on PYTHONPATH via the runner
 from threedgrut.utils.logger import RichLogger
 
 _tasks = {}

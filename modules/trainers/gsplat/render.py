@@ -1,9 +1,14 @@
 """Render every camera of a colmap_dataset from a gsplat model -> renders/<image relpath>.png
 (at the width the model was trained at, black background, like the Inria render entry).
 A model trained with exposure renders every view with its own or a borrowed exposure (lib/gsp_exposure.py)."""
-import os, sys
-import numpy as np, torch, cv2
+
+import os
+import sys
+import numpy as np
+import torch
+import cv2
 import gsp
+
 E = os.environ
 sys.path.insert(0, os.path.join(E['GSP_ROOT'], 'lib'))
 sys.path.insert(0, E['GSP_MODULE_DIR'])
@@ -25,9 +30,21 @@ borrow = gsp_exposure.Borrow(table, E.get('GSP_P_EXPOSURE_MOMENT_REGEX', r'(\d+)
 how = {}
 with torch.no_grad():
     for name, V, K, W, H in gsp.track(cams, label='views'):
-        img, _, _ = rasterization(sp['means'], sp['quats'], torch.exp(sp['scales']), torch.sigmoid(sp['opacities']), colors,
-                                  torch.tensor(V, device='cuda')[None], torch.tensor(K, device='cuda')[None], W, H,
-                                  sh_degree=deg, packed=False, backgrounds=torch.zeros(1, 3, device="cuda"), rasterize_mode=mode)
+        img, _, _ = rasterization(
+            sp['means'],
+            sp['quats'],
+            torch.exp(sp['scales']),
+            torch.sigmoid(sp['opacities']),
+            colors,
+            torch.tensor(V, device='cuda')[None],
+            torch.tensor(K, device='cuda')[None],
+            W,
+            H,
+            sh_degree=deg,
+            packed=False,
+            backgrounds=torch.zeros(1, 3, device="cuda"),
+            rasterize_mode=mode,
+        )
         if borrow:
             M, h = borrow.for_view(name)
             how[h] = how.get(h, 0) + 1

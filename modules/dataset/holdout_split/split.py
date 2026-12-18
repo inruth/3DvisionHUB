@@ -1,5 +1,10 @@
 """colmap_dataset -> train/ and test/ colmap_datasets (text model, images and masks symlinked)."""
-import os, re, shutil, sys
+
+import os
+import re
+import shutil
+import sys
+
 sys.path.insert(0, os.path.join(os.environ['GSP_ROOT'], 'lib'))
 from colmap_io import read_model, write_text_model, link_tree
 
@@ -19,11 +24,11 @@ def group(name):
 
 groups = sorted({group(i['name']) for i in imgs})
 test_groups = set(groups[::every])
-for side in ('train', 'test'):                  # rerun / resume: start from empty folders
+for side in ('train', 'test'):  # rerun / resume: start from empty folders
     shutil.rmtree(os.path.join(OUT, side), ignore_errors=True)
 for side, keep in (('train', lambda g: g not in test_groups), ('test', lambda g: g in test_groups)):
     sel = [i for i in imgs if keep(group(i['name']))]
-    if test_rx and side == 'test':          # other images of held-out moments go to neither side
+    if test_rx and side == 'test':  # other images of held-out moments go to neither side
         sel = [i for i in sel if test_rx.search(i['name'])]
     d = os.path.join(OUT, side)
     write_text_model(os.path.join(d, 'sparse/0'), cams, sel, pts)

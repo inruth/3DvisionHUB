@@ -5,12 +5,16 @@ exceeds cap_max, so VRAM is ~BASE_VRAM + cap_max * BYTES_PER_GAUSSIAN (+ images 
 is lowered to fit, then images move to the CPU, then max_width steps down. Retry after RAM -> one
 width step; after VRAM -> cap x0.7 (mcmc) or earlier densify stop (default), from the newest checkpoint.
 """
-import glob, os, re, sys
+
+import glob
+import os
+import re
+import sys
 import gsp_fit as F
 
-BASE_RAM = 3100          # measured: 7979 MiB peak for 1400 x 960 px (2026-12-09)
+BASE_RAM = 3100  # measured: 7979 MiB peak for 1400 x 960 px (2026-12-09)
 BASE_VRAM = 900
-BYTES_PER_GAUSSIAN = 1000     # params 59 floats + grads + 2 Adam moments, + strategy state
+BYTES_PER_GAUSSIAN = 1000  # params 59 floats + grads + 2 Adam moments, + strategy state
 MIN_CAP = 200_000
 
 n, W, H = F.dataset_images(F.E['GSP_IN_DATASET'])
@@ -51,8 +55,10 @@ if dev == 'cuda' and vram > bvram:
 while ram > bram and F.next_width(w):
     mw = F.next_width(w)
     ram, vram, w = estimate(mw, dev, cap)
-print(f'{n} images {W}x{H} -> width {w}, {dev}, {strat}{f" cap {cap:,}" if strat == "mcmc" else ""}; '
-      f'estimate RAM {ram:.0f} MiB (budget {bram}), VRAM {vram:.0f} MiB (budget {bvram}); attempt {attempt}{" after " + reason if reason else ""}')
+print(
+    f'{n} images {W}x{H} -> width {w}, {dev}, {strat}{f" cap {cap:,}" if strat == "mcmc" else ""}; '
+    f'estimate RAM {ram:.0f} MiB (budget {bram}), VRAM {vram:.0f} MiB (budget {bvram}); attempt {attempt}{" after " + reason if reason else ""}'
+)
 if ram > bram or vram > bvram:
     print('warning: estimate over budget even after fitting; trying anyway', file=sys.stderr)
 F.need('ram', ram)

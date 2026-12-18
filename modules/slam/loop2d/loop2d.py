@@ -19,8 +19,13 @@
 Writes plan_before.png / plan_after.png / plan.png (slice from above + path) and report.json.
 Occupied cells of the plan (fewer = thinner walls) before / after are the quick check.
 """
-import json, math, os
-import numpy as np, cv2, rosbag2_py
+
+import json
+import math
+import os
+import numpy as np
+import cv2
+import rosbag2_py
 from rclpy.serialization import deserialize_message
 from sensor_msgs.msg import PointCloud2
 from scipy.spatial.transform import Rotation as Rot, Slerp
@@ -38,7 +43,8 @@ STEP, RMIN, RMAX = int(P('point_step')), float(P('min_range')), float(P('max_ran
 # ---------------------------------------------------------------- input
 tr = np.loadtxt(E['GSP_IN_TRAJECTORY'], comments='#')
 tt, pos = tr[:, 0], tr[:, 1:4]
-rot = Rot.from_quat(tr[:, 4:8]); slerp = Slerp(tt, rot)
+rot = Rot.from_quat(tr[:, 4:8])
+slerp = Slerp(tt, rot)
 
 
 def open_bag(topics=None):
@@ -49,8 +55,7 @@ def open_bag(topics=None):
     return r
 
 
-meta = {t.topic_metadata.name: (t.topic_metadata.type, t.message_count)
-        for t in open_bag().get_metadata().topics_with_message_count}
+meta = {t.topic_metadata.name: (t.topic_metadata.type, t.message_count) for t in open_bag().get_metadata().topics_with_message_count}
 TOPIC = P('lidar_topic') or next((n for n, (ty, _) in meta.items() if ty == 'sensor_msgs/msg/PointCloud2'), None)
 if TOPIC not in meta:
     raise SystemExit(f'no PointCloud2 topic {TOPIC!r} in the bag (topics: {list(meta)})')
@@ -60,8 +65,9 @@ FT = {1: 'i1', 2: 'u1', 3: '<i2', 4: '<u2', 5: '<i4', 6: '<u4', 7: '<f4', 8: '<f
 
 def cloud(m):
     """xyz (sensor frame) and absolute time (s) per point; per-point time field if there is one."""
-    dt = np.dtype({'names': [f.name for f in m.fields], 'formats': [FT[f.datatype] for f in m.fields],
-                   'offsets': [f.offset for f in m.fields], 'itemsize': m.point_step})
+    dt = np.dtype(
+        {'names': [f.name for f in m.fields], 'formats': [FT[f.datatype] for f in m.fields], 'offsets': [f.offset for f in m.fields], 'itemsize': m.point_step}
+    )
     a = np.frombuffer(m.data, dtype=dt)[::STEP]
     stamp = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
     xyz = np.column_stack([a['x'], a['y'], a['z']]).astype(np.float64)
@@ -71,9 +77,12 @@ def cloud(m):
     else:
         t = a[tf].astype(np.float64)
         mx = np.nanmax(t) if len(t) else 0
-        if mx > 1e15: t = t * 1e-9                       # absolute ns
-        elif mx > 1e8: pass                              # absolute s
-        else: t = stamp + (t * 1e-9 if np.nanmax(t) - np.nanmin(t) > 1e3 else t)   # relative ns / s
+        if mx > 1e15:
+            t = t * 1e-9  # absolute ns
+        elif mx > 1e8:
+            pass  # absolute s
+        else:
+            t = stamp + (t * 1e-9 if np.nanmax(t) - np.nanmin(t) > 1e3 else t)  # relative ns / s
     rr = np.linalg.norm(xyz, axis=1)
     k = np.isfinite(rr) & (rr > RMIN) & (rr < RMAX) & (t >= tt[0]) & (t <= tt[-1])
     return xyz[k], t[k]
@@ -81,14 +90,17 @@ def cloud(m):
 
 def to_world(xyz, t):
     u, inv = np.unique(t, return_inverse=True)
-    R = slerp(u).as_matrix()[inv]; p = np.column_stack([np.interp(u, tt, pos[:, a]) for a in range(3)])[inv]
+    R = slerp(u).as_matrix()[inv]
+    p = np.column_stack([np.interp(u, tt, pos[:, a]) for a in range(3)])[inv]
     return np.einsum('nij,nj->ni', R, xyz) + p
 
 
 def scans(limit=None):
-    r = open_bag([TOPIC]); n = 0
+    r = open_bag([TOPIC])
+    n = 0
     while r.has_next() and (limit is None or n < limit):
-        _, data, _ = r.read_next(); n += 1
+        _, data, _ = r.read_next()
+        n += 1
         xyz, t = cloud(deserialize_message(data, PointCloud2))
         if len(t):
             yield n, t, to_world(xyz, t)
@@ -102,32 +114,41 @@ if P('up') == 'planes':
     idx = cKDTree(v).query(v, k=20)[1]
     nb = v[idx] - v[idx].mean(1, keepdims=True)
     ev, U = np.linalg.eigh(np.einsum('nki,nkj->nij', nb, nb))
-    n = U[:, :, 0][ev[:, 0] < 0.2 * ev[:, 1]]                        # normals of flat neighbourhoods
+    n = U[:, :, 0][ev[:, 0] < 0.2 * ev[:, 1]]  # normals of flat neighbourhoods
     cands = np.linalg.eigh(n.T @ n)[1].T
     hits = [int((np.abs(n @ c) > math.cos(math.radians(10))).sum()) for c in cands]
     up = cands[int(np.argmax(hits))]
     near = n[np.abs(n @ up) > math.cos(math.radians(10))]
-    up = (near * np.sign(near @ up)[:, None]).mean(0); up /= np.linalg.norm(up)
+    up = (near * np.sign(near @ up)[:, None]).mean(0)
+    up /= np.linalg.norm(up)
     print(f'up from {len(n):,} flat normals: {up.round(3)} (normals within 10 deg per axis: {hits})')
     # refine: level means floor and ceiling heights collapse into sharp histogram spikes
-    sub = first[::max(1, len(first) // 400_000)]
+    sub = first[:: max(1, len(first) // 400_000)]
+
     def sharp(u):
-        z = sub @ u; h = np.bincount(((z - z.min()) / 0.02).astype(int)).astype(float)
-        return (h ** 2).sum() / h.sum() ** 2
-    e1 = np.cross(up, [1., 0, 0] if abs(up[0]) < 0.9 else [0, 1., 0]); e1 /= np.linalg.norm(e1); e2 = np.cross(up, e1)
+        z = sub @ u
+        h = np.bincount(((z - z.min()) / 0.02).astype(int)).astype(float)
+        return (h**2).sum() / h.sum() ** 2
+
+    e1 = np.cross(up, [1.0, 0, 0] if abs(up[0]) < 0.9 else [0, 1.0, 0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(up, e1)
     base = up.copy()
     for span, step in ((10.0, 0.5), (0.6, 0.05)):
         best = (sharp(up), up)
         for a in np.arange(-span, span + 1e-9, step):
             for b in np.arange(-span, span + 1e-9, step):
-                u = base + math.tan(math.radians(a)) * e1 + math.tan(math.radians(b)) * e2; u /= np.linalg.norm(u)
+                u = base + math.tan(math.radians(a)) * e1 + math.tan(math.radians(b)) * e2
+                u /= np.linalg.norm(u)
                 sc = sharp(u)
-                if sc > best[0]: best = (sc, u)
+                if sc > best[0]:
+                    best = (sc, u)
         up = base = best[1]
     print(f'up refined by levelling: {up.round(4)}')
 else:
-    up = np.array([float(x) for x in P('up').split(',')]); up /= np.linalg.norm(up)
-L = Rot.align_vectors([[0, 0, 1.]], [up])[0].as_matrix()            # trajectory frame -> leveled
+    up = np.array([float(x) for x in P('up').split(',')])
+    up /= np.linalg.norm(up)
+L = Rot.align_vectors([[0, 0, 1.0]], [up])[0].as_matrix()  # trajectory frame -> leveled
 zs = first @ L.T
 floor, ceil = np.percentile(zs[:, 2], [2, 98])
 BAND = (floor + BM, ceil - BM)
@@ -141,15 +162,17 @@ for n, t, w in scans():
     gsp.progress(n, N_SCANS, 'scans')
     q = w @ L.T
     k = (q[:, 2] > BAND[0]) & (q[:, 2] < BAND[1])
-    scan_t.append(float(np.median(t))); scan_xy.append(q[k, :2].astype(np.float32))
+    scan_t.append(float(np.median(t)))
+    scan_xy.append(q[k, :2].astype(np.float32))
 scan_t = np.array(scan_t)
-sensor = (pos @ L.T)[:, :2]                                          # leveled path
+sensor = (pos @ L.T)[:, :2]  # leveled path
 print(f'{len(scan_t)} scans, {sum(len(x) for x in scan_xy):,} slice points')
+
 
 # ---------------------------------------------------------------- SE(2) helpers (x, y, heading)
 def mat(T):
     c, s = math.cos(T[2]), math.sin(T[2])
-    return np.array([[c, -s, T[0]], [s, c, T[1]], [0, 0, 1.]])
+    return np.array([[c, -s, T[0]], [s, c, T[1]], [0, 0, 1.0]])
 
 
 def vec(M):
@@ -157,7 +180,8 @@ def vec(M):
 
 
 def apply(T, xy):
-    M = mat(T); return xy @ M[:2, :2].T + M[:2, 2]
+    M = mat(T)
+    return xy @ M[:2, :2].T + M[:2, 2]
 
 
 # ---------------------------------------------------------------- 3. submaps, grid
@@ -165,7 +189,8 @@ sid = np.floor((scan_t - scan_t[0]) / SUB_S).astype(int)
 subs = [np.vstack([scan_xy[i] for i in np.where(sid == k)[0]]) for k in range(sid.max() + 1)]
 sub_tc = np.array([scan_t[sid == k].mean() for k in range(len(subs))])
 allxy = np.vstack(subs)
-LO = allxy.min(0) - 3.0; HI = allxy.max(0) + 3.0
+LO = allxy.min(0) - 3.0
+HI = allxy.max(0) + 3.0
 GW, GH = (np.ceil((HI - LO) / RES).astype(int) + 31) // 32 * 32
 print(f'{len(subs)} submaps of {SUB_S:.0f} s, grid {GW}x{GH} at {RES * 100:.0f} cm')
 
@@ -185,7 +210,7 @@ def crop(img, x0, y0, w, h, ox=0, oy=0):
     a0, b0 = max(x0 - ox, 0), max(y0 - oy, 0)
     a1, b1 = min(x0 - ox + w, img.shape[1]), min(y0 - oy + h, img.shape[0])
     if a1 > a0 and b1 > b0:
-        out[b0 - (y0 - oy):b1 - (y0 - oy), a0 - (x0 - ox):a1 - (x0 - ox)] = img[b0:b1, a0:a1]
+        out[b0 - (y0 - oy) : b1 - (y0 - oy), a0 - (x0 - ox) : a1 - (x0 - ox)] = img[b0:b1, a0:a1]
     return out
 
 
@@ -198,9 +223,11 @@ def field(img):
 def match(A, xy, guess, rot_win, shift_win, rot_step, ox=0, oy=0):
     """Best T near `guess` placing points xy onto field A (cell (0, 0) = grid cell (ox, oy)): (score, T).
     Correlates only the window the rotated, shifted submap can reach, not the whole grid."""
-    p = apply(guess, xy); c = p.mean(0)
-    S = int(round(shift_win / RES)); best = (-1.0, guess)
-    r = np.sqrt(((p - c) ** 2).sum(1).max()) if len(p) else 0.0     # rotating about c stays inside r
+    p = apply(guess, xy)
+    c = p.mean(0)
+    S = int(round(shift_win / RES))
+    best = (-1.0, guess)
+    r = np.sqrt(((p - c) ** 2).sum(1).max()) if len(p) else 0.0  # rotating about c stays inside r
     x0, y0 = np.floor((c - r - LO) / RES).astype(int) - S - 2
     w = h = (int(math.ceil(2 * r / RES)) + 2 * S + 6 + 31) // 32 * 32
     Aw = crop(A, x0, y0, w, h, ox, oy)
@@ -211,39 +238,45 @@ def match(A, xy, guess, rot_win, shift_win, rot_step, ox=0, oy=0):
         q = (p - c) @ Rd.T + c
         B = raster(q, 3, x0, y0, w, h)
         nB = B.sum()
-        if nB < 50: continue
+        if nB < 50:
+            continue
         corr = np.fft.irfft2(FA * np.conj(np.fft.rfft2(B)), s=Aw.shape)
-        win = np.roll(np.roll(corr, S, 0), S, 1)[:2 * S + 1, :2 * S + 1]
+        win = np.roll(np.roll(corr, S, 0), S, 1)[: 2 * S + 1, : 2 * S + 1]
         iy, ix = np.unravel_index(int(np.argmax(win)), win.shape)
         sc = win[iy, ix] / nB
         if sc > best[0]:
             dx, dy = (ix - S) * RES, (iy - S) * RES
-            M = np.eye(3); M[:2, :2] = Rd; M[:2, 2] = c - Rd @ c + [dx, dy]
+            M = np.eye(3)
+            M[:2, :2] = Rd
+            M[:2, 2] = c - Rd @ c + [dx, dy]
             best = (float(sc), vec(M @ mat(guess)))
     return best
 
 
 # ---------------------------------------------------------------- 4. place submaps one by one
 gsp.stage('place')
-T = [np.zeros(3)]; place_score = [1.0]
+T = [np.zeros(3)]
+place_score = [1.0]
 ref = raster(subs[0], None)
 for k in gsp.track(range(1, len(subs)), label='submaps'):
     A = field((ref >= 3).astype(np.float32))
     sc, Tk = match(A, subs[k], T[-1], MAX_ROT, MAX_SHIFT, 0.5)
-    sc2, Tk2 = match(A, subs[k], Tk, 0.5, 0.15, 0.1)                 # refine
-    if sc2 >= sc: sc, Tk = sc2, Tk2
+    sc2, Tk2 = match(A, subs[k], Tk, 0.5, 0.15, 0.1)  # refine
+    if sc2 >= sc:
+        sc, Tk = sc2, Tk2
     if sc < MIN_SCORE:
         print(f'  submap {k}: best score {sc:.2f} < {MIN_SCORE}, kept the previous correction')
         Tk = T[-1].copy()
-    T.append(Tk); place_score.append(sc)
+    T.append(Tk)
+    place_score.append(sc)
     ref += raster(apply(Tk, subs[k]), None)
 T = np.array(T)
 print('placement: heading correction ' + ' '.join(f'{math.degrees(x):+.1f}' for x in T[:, 2]))
 
 # ---------------------------------------------------------------- 5. pose graph
 gsp.stage('graph')
-G_ROT, G_SHIFT, G_STEP = 2.0, 0.3, 0.25                            # loop search around the placement
-COARSE = max(1, int(round(1.0 / RES)))                              # 1 m cells for the pair test
+G_ROT, G_SHIFT, G_STEP = 2.0, 0.3, 0.25  # loop search around the placement
+COARSE = max(1, int(round(1.0 / RES)))  # 1 m cells for the pair test
 
 
 def local_field(xy, margin=1.0):
@@ -273,7 +306,7 @@ for i in range(len(subs)):
     free = np.ones((CH, CW), np.uint8)
     ci = cells[i] // COARSE
     free[ci[:, 1], ci[:, 0]] = 0
-    dist = cv2.distanceTransform(free, cv2.DIST_C, 3)                # 1 m cells to i's nearest wall
+    dist = cv2.distanceTransform(free, cv2.DIST_C, 3)  # 1 m cells to i's nearest wall
     for j in range(i + 2, len(subs)):
         if not len(cells[j]) or not len(ci):
             continue
@@ -296,11 +329,13 @@ def rel(a, b):
 
 
 def wrap(r):
-    r[2] = (r[2] + math.pi) % (2 * math.pi) - math.pi; return r
+    r[2] = (r[2] + math.pi) % (2 * math.pi) - math.pi
+    return r
 
 
 def resid(x):
-    X = np.vstack([np.zeros(3), x.reshape(-1, 3)]); out = []
+    X = np.vstack([np.zeros(3), x.reshape(-1, 3)])
+    out = []
     for k in range(1, len(X)):
         out.append(wrap(rel(X[k - 1], X[k])) / SO)
     for i, j, Z, _ in edges:
@@ -310,13 +345,17 @@ def resid(x):
 
 sol = least_squares(resid, T[1:].ravel(), loss='cauchy', f_scale=3.0)
 X = np.vstack([np.zeros(3), sol.x.reshape(-1, 3)])
-r_loop = resid(sol.x)[3 * (len(X) - 1):].reshape(-1, 3) * SL if edges else np.zeros((0, 3))
+r_loop = resid(sol.x)[3 * (len(X) - 1) :].reshape(-1, 3) * SL if edges else np.zeros((0, 3))
 inl = (np.abs(r_loop[:, 2]) < math.radians(1.0)) & (np.hypot(r_loop[:, 0], r_loop[:, 1]) < 0.15) if edges else []
-print(f'graph: {int(np.sum(inl))}/{len(edges)} loop edges agree (< 1 deg, < 15 cm); '
-      f'heading correction {math.degrees(X[:, 2].min()):+.1f} .. {math.degrees(X[:, 2].max()):+.1f} deg')
+print(
+    f'graph: {int(np.sum(inl))}/{len(edges)} loop edges agree (< 1 deg, < 15 cm); '
+    f'heading correction {math.degrees(X[:, 2].min()):+.1f} .. {math.degrees(X[:, 2].max()):+.1f} deg'
+)
 
 # ---------------------------------------------------------------- 6. corrected trajectory
 th_u = np.unwrap(X[:, 2])
+
+
 def corr_at(t):
     return np.column_stack([np.interp(t, sub_tc, X[:, 0]), np.interp(t, sub_tc, X[:, 1]), np.interp(t, sub_tc, th_u)])
 
@@ -325,7 +364,7 @@ C = corr_at(tt)
 Rz = Rot.from_euler('z', C[:, 2]).as_matrix()
 pl = pos @ L.T
 pl2 = np.einsum('nij,nj->ni', Rz, pl) + np.column_stack([C[:, 0], C[:, 1], np.zeros(len(C))])
-R2 = L.T @ Rz @ L @ rot.as_matrix()          # leveled correction, back in the input frame
+R2 = L.T @ Rz @ L @ rot.as_matrix()  # leveled correction, back in the input frame
 p2 = pl2 @ L
 with open(os.path.join(OUT, 'trajectory.tum'), 'w') as f:
     for t, p, q in zip(tt, p2, Rot.from_matrix(R2).as_quat()):
@@ -346,7 +385,7 @@ def plan(xy, path, title):
     ij = np.floor((path - LO) / RES).astype(int)
     for a, b in zip(ij[:-1], ij[1:]):
         cv2.line(img, tuple(map(int, a)), tuple(map(int, b)), (230, 120, 0), 1)
-    img = img[::-1].copy()                                           # y up
+    img = img[::-1].copy()  # y up
     cv2.putText(img, title, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 2)
     return img
 
@@ -357,14 +396,21 @@ pa = plan(after, path_after, f'after: {occ_a:,} wall cells')
 cv2.imwrite(os.path.join(OUT, 'plan_before.png'), pb)
 cv2.imwrite(os.path.join(OUT, 'plan_after.png'), pa)
 cv2.imwrite(os.path.join(OUT, 'plan.png'), np.hstack([pb, np.zeros((GH, 8, 3), np.uint8), pa]))
-rep = {'topic': TOPIC, 'up': up.tolist(), 'band_m': list(map(float, BAND)), 'submaps': len(subs),
-       'placement_scores': [round(s, 3) for s in place_score],
-       'correction': [{'t': float(t), 'x': float(x[0]), 'y': float(x[1]), 'heading_deg': math.degrees(x[2])} for t, x in zip(sub_tc, X)],
-       'loop_edges': len(edges), 'loop_edges_agree': int(np.sum(inl)),
-       'wall_cells_before': occ_b, 'wall_cells_after': occ_a, 'summary': 'plan.png'}
+rep = {
+    'topic': TOPIC,
+    'up': up.tolist(),
+    'band_m': list(map(float, BAND)),
+    'submaps': len(subs),
+    'placement_scores': [round(s, 3) for s in place_score],
+    'correction': [{'t': float(t), 'x': float(x[0]), 'y': float(x[1]), 'heading_deg': math.degrees(x[2])} for t, x in zip(sub_tc, X)],
+    'loop_edges': len(edges),
+    'loop_edges_agree': int(np.sum(inl)),
+    'wall_cells_before': occ_b,
+    'wall_cells_after': occ_a,
+    'summary': 'plan.png',
+}
 json.dump(rep, open(os.path.join(OUT, 'report.json'), 'w'), indent=1)
-json.dump({'wall_cells_before': occ_b, 'wall_cells_after': occ_a, 'loop_edges': len(edges)},
-          open(os.path.join(OUT, 'summary.json'), 'w'))
+json.dump({'wall_cells_before': occ_b, 'wall_cells_after': occ_a, 'loop_edges': len(edges)}, open(os.path.join(OUT, 'summary.json'), 'w'))
 gsp.metric('wall_cells_ratio', round(occ_a / max(occ_b, 1), 3))
 gsp.metric('loop_edges', len(edges))
 gsp.metric('heading_correction_deg_max', round(float(np.degrees(np.abs(X[:, 2]).max())), 2))

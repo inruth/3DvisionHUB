@@ -3,6 +3,7 @@
 camera: {id, model, width, height, params}; image: {id, camera_id, name, qvec (w,x,y,z), tvec}
 (world -> camera); points: N x 6 array (x y z r g b).
 """
+
 import os
 import numpy as np
 import pycolmap
@@ -15,14 +16,14 @@ def _model_name(cam):
 
 def read_model(path):
     rec = pycolmap.Reconstruction(path)
-    cams = {cid: {'id': cid, 'model': _model_name(c), 'width': c.width, 'height': c.height,
-                  'params': list(map(float, c.params))} for cid, c in rec.cameras.items()}
+    cams = {
+        cid: {'id': cid, 'model': _model_name(c), 'width': c.width, 'height': c.height, 'params': list(map(float, c.params))} for cid, c in rec.cameras.items()
+    }
     imgs = []
     for iid, im in sorted(rec.images.items()):
         T = im.cam_from_world() if callable(im.cam_from_world) else im.cam_from_world
-        q = T.rotation.quat           # x y z w
-        imgs.append({'id': iid, 'camera_id': im.camera_id, 'name': im.name,
-                     'qvec': [q[3], q[0], q[1], q[2]], 'tvec': list(map(float, T.translation))})
+        q = T.rotation.quat  # x y z w
+        imgs.append({'id': iid, 'camera_id': im.camera_id, 'name': im.name, 'qvec': [q[3], q[0], q[1], q[2]], 'tvec': list(map(float, T.translation))})
     pts = np.array([[*p.xyz, *p.color] for p in rec.points3D.values()]) if len(rec.points3D) else np.zeros((0, 6))
     return cams, imgs, pts
 
@@ -60,6 +61,7 @@ def pinhole(cam):
 
 def world_to_cam(img):
     from scipy.spatial.transform import Rotation
+
     w, x, y, z = img['qvec']
     return Rotation.from_quat([x, y, z, w]).as_matrix(), np.array(img['tvec'])
 
@@ -67,9 +69,9 @@ def world_to_cam(img):
 def read_ply_points(path):
     """x y z and (if present) red green blue of any .ply vertex element."""
     from plyfile import PlyData
+
     v = PlyData.read(path)['vertex'].data
     xyz = np.stack([v['x'], v['y'], v['z']], 1).astype(np.float64)
     names = v.dtype.names
-    rgb = (np.stack([v['red'], v['green'], v['blue']], 1) if 'red' in names
-           else np.full((len(v), 3), 128))
+    rgb = np.stack([v['red'], v['green'], v['blue']], 1) if 'red' in names else np.full((len(v), 3), 128)
     return xyz, rgb.astype(np.uint8)

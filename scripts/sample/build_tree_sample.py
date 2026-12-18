@@ -14,7 +14,9 @@ Output: <out>/images.
 
   python build_tree_sample.py <src> <out> [n_photos=160]
 """
-import os, sys
+
+import os
+import sys
 import numpy as np
 import cv2
 
@@ -25,13 +27,17 @@ SESSION = 'The_Tree-'
 
 
 def quat_to_R(w, x, y, z):
-    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+        ]
+    )
 
 
 lines = [l.rstrip('\n') for l in open(f'{src}/colmap/images.txt') if not l.startswith('#')]
-imgs = []                                         # (id, qvec, tvec, camera_id, name)
+imgs = []  # (id, qvec, tvec, camera_id, name)
 for i in range(0, len(lines), 2):
     t = lines[i].split()
     if len(t) >= 10:
@@ -59,6 +65,5 @@ for iid, q, tv, cid, name in chosen:
     img = cv2.imread(f'{src}/images/{name}')
     assert img is not None, name
     h, w = img.shape[:2]
-    cv2.imwrite(f'{out}/images/{name}', cv2.resize(img, (WIDTH, round(h * WIDTH / w)), interpolation=cv2.INTER_AREA),
-                [cv2.IMWRITE_JPEG_QUALITY, QUALITY])
+    cv2.imwrite(f'{out}/images/{name}', cv2.resize(img, (WIDTH, round(h * WIDTH / w)), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, QUALITY])
 print(f'{len(chosen)} photos at {WIDTH} px -> {out}/images')

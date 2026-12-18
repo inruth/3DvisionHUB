@@ -7,8 +7,12 @@ those are the "depth ghosts" (floaters, haze) that held-out views on the walked 
 views beside the path do. Space no ray reached (beyond the map, LiDAR-blind glass and black
 surfaces, masked pixels) stays unknown and is left alone.
 """
-import json, os
-import numpy as np, cv2, torch
+
+import json
+import os
+import numpy as np
+import cv2
+import torch
 
 
 class FreeSpace:
@@ -34,8 +38,7 @@ class FreeSpace:
         return out
 
 
-def build(dataset, cams, points, voxel=0.05, margin=0.05, margin_rel=0.03, min_hits=2, stride=2,
-          near=0.3, dev='cuda', log=print):
+def build(dataset, cams, points, voxel=0.05, margin=0.05, margin_rel=0.03, min_hits=2, stride=2, near=0.3, dev='cuda', log=print):
     """cams: [(name, viewmat 4x4, K 3x3, W, H)] (trainer layout); points: Nx3 map points (sets the
     grid bounds, and every point is occupied). Free on each ray up to z - (margin + margin_rel * z)."""
     dd = os.path.join(dataset, 'depths')
@@ -65,7 +68,7 @@ def build(dataset, cams, points, voxel=0.05, margin=0.05, margin_rel=0.03, min_h
             continue
         d = torch.from_numpy(d.astype(np.float32)).to(dev)[::stride, ::stride]
         h, w = d.shape
-        sx, sy = w / W, h / H                       # depth map (strided) vs trainer image size
+        sx, sy = w / W, h / H  # depth map (strided) vs trainer image size
         v, u = torch.nonzero(d > 0, as_tuple=True)
         z = 1.0 / (d[v, u] * dunit)
         if len(z) == 0:
@@ -74,40 +77,42 @@ def build(dataset, cams, points, voxel=0.05, margin=0.05, margin_rel=0.03, min_h
         yn = ((v.float() + 0.5) / sy - float(K[1, 2])) / float(K[1, 1])
         c2w = torch.linalg.inv(torch.as_tensor(V, dtype=torch.float32, device=dev))
         Rw, C = c2w[:3, :3], c2w[:3, 3]
-        dirs = torch.stack([xn, yn, torch.ones_like(xn)], 1) @ Rw.T       # world, per unit camera z
+        dirs = torch.stack([xn, yn, torch.ones_like(xn)], 1) @ Rw.T  # world, per unit camera z
         ends = C + dirs * z[:, None]
         occ[flat(ends)] = True
         lim = z - (margin + margin_rel * z)
         ns = int(torch.ceil((lim.max() - near) / step).clamp_min(0))
         n_rays += len(z)
         seen = []
-        for s0 in range(0, ns, 64):               # chunks of 64 samples along every ray
+        for s0 in range(0, ns, 64):  # chunks of 64 samples along every ray
             t = near + step * torch.arange(s0, min(s0 + 64, ns), device=dev, dtype=torch.float32)
             r, k = torch.nonzero(t[None, :] < lim[:, None], as_tuple=True)
             if len(r) == 0:
                 break
             seen.append(torch.unique(flat(C + dirs[r] * t[k, None])))
         if seen:
-            idx = torch.unique(torch.cat(seen))   # one vote per view and voxel
+            idx = torch.unique(torch.cat(seen))  # one vote per view and voxel
             carved.index_add_(0, idx, torch.ones_like(idx, dtype=torch.int32))
     occ = occ.view(*shape.tolist()).float()[None, None]
-    occ = torch.nn.functional.max_pool3d(occ, 3, 1, 1)[0, 0] > 0       # one voxel of slack round surfaces
+    occ = torch.nn.functional.max_pool3d(occ, 3, 1, 1)[0, 0] > 0  # one voxel of slack round surfaces
     free = (carved.view(*shape.tolist()) >= min_hits) & ~occ
-    log(f'free space: {n_rays / 1e6:.1f} M rays, {free.float().mean():.1%} of the grid free, '
-        f'{(carved > 0).float().mean():.1%} seen')
+    log(f'free space: {n_rays / 1e6:.1f} M rays, {free.float().mean():.1%} of the grid free, {(carved > 0).float().mean():.1%} seen')
     return FreeSpace(free, lo, voxel)
 
 
 def dataset_cameras(dataset):
     """[(name, viewmat 4x4 world->cam, K 3x3, W, H)] at the cameras' own size, from sparse/0."""
     from colmap_io import read_model, pinhole, world_to_cam
+
     cams, imgs, _ = read_model(os.path.join(dataset, 'sparse/0'))
     out = []
     for im in sorted(imgs, key=lambda x: x['name']):
         c = cams[im['camera_id']]
         fx, fy, cx, cy = pinhole(c)
         R, t = world_to_cam(im)
-        V = np.eye(4, dtype=np.float32); V[:3, :3] = R; V[:3, 3] = t
+        V = np.eye(4, dtype=np.float32)
+        V[:3, :3] = R
+        V[:3, 3] = t
         out.append((im['name'], V, np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], np.float32), c['width'], c['height']))
     return out
 
@@ -116,8 +121,10 @@ if __name__ == '__main__':
     # python gsp_freespace.py <dataset with depths/> <points.ply> <out.pt> [voxel margin min_hits]
     # (trainers without the grid in their own process, e.g. Inria: built once before training)
     import sys
+
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from colmap_io import read_ply_points
+
     ds, ply, out = sys.argv[1:4]
     voxel, margin, hits = (float(sys.argv[4]), float(sys.argv[5]), int(sys.argv[6])) if len(sys.argv) > 6 else (0.05, 0.05, 2)
     pts = torch.tensor(np.asarray(read_ply_points(ply)[0]), dtype=torch.float32, device='cuda')

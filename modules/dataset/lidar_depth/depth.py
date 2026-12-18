@@ -5,14 +5,21 @@ depths/<image name without extension>.png: uint16 inverse depth, value = 1/z / S
 SCALE is in depths/depth_params.json. Same encoding as Inria's depth maps, so its
 loader reads them with depth_params {"scale": SCALE, "offset": 0}. Masked-out pixels get no depth.
 """
-import json, os, shutil, sys
+
+import json
+import os
+import shutil
+import sys
 import gsp
-import numpy as np, cv2, torch
+import numpy as np
+import cv2
+import torch
+
 E = os.environ
 sys.path.insert(0, os.path.join(E['GSP_ROOT'], 'lib'))
 from colmap_io import read_model, pinhole, world_to_cam, read_ply_points
 
-SCALE = 4.0                                    # inverse depth up to 4 (z >= 0.25 m) fits in uint16
+SCALE = 4.0  # inverse depth up to 4 (z >= 0.25 m) fits in uint16
 SRC, OUT = E['GSP_IN_DATASET'], os.path.join(E['GSP_OUT'], 'dataset')
 DS, RATIO, ZMIN = int(E['GSP_P_DOWNSCALE']), float(E['GSP_P_OCCLUSION_RATIO']), float(E['GSP_P_MIN_DEPTH'])
 
@@ -21,8 +28,7 @@ os.makedirs(os.path.join(OUT, 'depths'))
 for d in ('images', 'masks', 'sparse'):
     if os.path.exists(os.path.join(SRC, d)):
         os.symlink(os.path.realpath(os.path.join(SRC, d)), os.path.join(OUT, d))
-json.dump({'scale': SCALE, 'offset': 0.0, 'encoding': 'uint16 png, inverse depth / scale * 65536'},
-          open(os.path.join(OUT, 'depths/depth_params.json'), 'w'))
+json.dump({'scale': SCALE, 'offset': 0.0, 'encoding': 'uint16 png, inverse depth / scale * 65536'}, open(os.path.join(OUT, 'depths/depth_params.json'), 'w'))
 
 gsp.stage('load')
 xyz, _ = read_ply_points(E['GSP_IN_POINTS'])

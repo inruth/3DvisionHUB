@@ -3,6 +3,7 @@
 Fill in `frames()` and `map_points()`. The rest writes the standard outputs the generic modules
 read (docs/MODULES.md, "Data types"), so the split, trainers and eval work unchanged.
 """
+
 import os
 import cv2
 import numpy as np
@@ -10,7 +11,7 @@ import numpy as np
 import gsp
 
 E = os.environ
-P = lambda k: E['GSP_P_' + k.upper()]   # noqa: E731
+P = lambda k: E['GSP_P_' + k.upper()]  # noqa: E731
 BAG, OUT = E['GSP_IN_BAG'], E['GSP_OUT']
 
 
@@ -52,10 +53,12 @@ def write_model(path, cams, imgs, pts):
 
 def write_ply(path, pts):
     with open(path, 'w') as f:
-        f.write('ply\nformat ascii 1.0\n'
-                f'element vertex {len(pts)}\n'
-                'property float x\nproperty float y\nproperty float z\n'
-                'property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n')
+        f.write(
+            'ply\nformat ascii 1.0\n'
+            f'element vertex {len(pts)}\n'
+            'property float x\nproperty float y\nproperty float z\n'
+            'property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n'
+        )
         for x, y, z, r, g, b in pts:
             f.write(f'{x} {y} {z} {int(r)} {int(g)} {int(b)}\n')
 

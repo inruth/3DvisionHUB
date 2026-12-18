@@ -1,4 +1,5 @@
 """Small generic helpers over rosbag2_py: open any storage, inventory, typed message iteration."""
+
 import os
 import yaml
 import rosbag2_py
@@ -7,11 +8,16 @@ from rosidl_runtime_py.utilities import get_message
 
 IMAGE_TYPES = ('sensor_msgs/msg/Image', 'sensor_msgs/msg/CompressedImage', 'foxglove_msgs/msg/CompressedVideo')
 KINDS = {
-    'sensor_msgs/msg/Image': 'camera', 'sensor_msgs/msg/CompressedImage': 'camera',
-    'foxglove_msgs/msg/CompressedVideo': 'camera', 'sensor_msgs/msg/PointCloud2': 'lidar',
-    'sensor_msgs/msg/LaserScan': 'lidar_2d', 'sensor_msgs/msg/Imu': 'imu',
-    'sensor_msgs/msg/NavSatFix': 'gnss', 'nav_msgs/msg/Odometry': 'odometry',
-    'sensor_msgs/msg/CameraInfo': 'camera_info', 'tf2_msgs/msg/TFMessage': 'tf',
+    'sensor_msgs/msg/Image': 'camera',
+    'sensor_msgs/msg/CompressedImage': 'camera',
+    'foxglove_msgs/msg/CompressedVideo': 'camera',
+    'sensor_msgs/msg/PointCloud2': 'lidar',
+    'sensor_msgs/msg/LaserScan': 'lidar_2d',
+    'sensor_msgs/msg/Imu': 'imu',
+    'sensor_msgs/msg/NavSatFix': 'gnss',
+    'nav_msgs/msg/Odometry': 'odometry',
+    'sensor_msgs/msg/CameraInfo': 'camera_info',
+    'tf2_msgs/msg/TFMessage': 'tf',
 }
 
 
@@ -36,12 +42,17 @@ def inventory(bag):
     topics = []
     for t in info.topics_with_message_count:
         m = t.topic_metadata
-        topics.append({'topic': m.name, 'type': m.type, 'count': t.message_count,
-                       'kind': KINDS.get(m.type, 'other'),
-                       'rate_hz': round(t.message_count / dur, 2) if dur > 0 else None})
+        topics.append(
+            {
+                'topic': m.name,
+                'type': m.type,
+                'count': t.message_count,
+                'kind': KINDS.get(m.type, 'other'),
+                'rate_hz': round(t.message_count / dur, 2) if dur > 0 else None,
+            }
+        )
     topics.sort(key=lambda t: (t['kind'], t['topic']))
-    return {'bag': os.path.abspath(bag), 'storage': storage_id(bag), 'duration_s': round(dur, 3),
-            'message_count': info.message_count, 'topics': topics}
+    return {'bag': os.path.abspath(bag), 'storage': storage_id(bag), 'duration_s': round(dur, 3), 'message_count': info.message_count, 'topics': topics}
 
 
 def messages(bag, topics):

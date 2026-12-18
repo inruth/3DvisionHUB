@@ -4,8 +4,13 @@
 - width above max_width -> images_<f>/ downscaled copy (3DGRUT scales the intrinsics itself)
 Returns the downsample factor. Usable as a module (render.py) and as a script (train.sh).
 """
-import math, os, shutil, sys
-import numpy as np, cv2
+
+import math
+import os
+import shutil
+import sys
+import numpy as np
+import cv2
 
 
 def prepare(src, work, max_width=0, factor=None):
@@ -13,8 +18,7 @@ def prepare(src, work, max_width=0, factor=None):
     os.makedirs(os.path.join(work, 'sparse'))
     os.symlink(os.path.realpath(os.path.join(src, 'sparse/0')), os.path.join(work, 'sparse/0'))
     img_root, msk_root = os.path.join(src, 'images'), os.path.join(src, 'masks')
-    names = sorted(os.path.relpath(os.path.join(r, f), img_root)
-                   for r, _, fs in os.walk(img_root, followlinks=True) for f in fs)
+    names = sorted(os.path.relpath(os.path.join(r, f), img_root) for r, _, fs in os.walk(img_root, followlinks=True) for f in fs)
     w = cv2.imread(os.path.join(img_root, names[0])).shape[1]
     if factor is None:
         factor = math.ceil(w / max_width) if max_width and w > max_width else 1
@@ -35,8 +39,9 @@ def prepare(src, work, max_width=0, factor=None):
                 size = (img.shape[1] // f, img.shape[0] // f)
                 cv2.imwrite(os.path.join(work, d, n), cv2.resize(img, size, interpolation=cv2.INTER_AREA))
                 if m is not None:
-                    cv2.imwrite(os.path.join(work, d, stem + '_mask.png'),
-                                np.where(cv2.resize(m, size, interpolation=cv2.INTER_NEAREST) > 127, 255, 0).astype(np.uint8))
+                    cv2.imwrite(
+                        os.path.join(work, d, stem + '_mask.png'), np.where(cv2.resize(m, size, interpolation=cv2.INTER_NEAREST) > 127, 255, 0).astype(np.uint8)
+                    )
     print(f'{len(names)} images, width {w}px, max_width {max_width} -> downsample {f}, masks: {has_masks}', file=sys.stderr)
     return f
 

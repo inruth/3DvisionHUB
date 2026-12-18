@@ -4,10 +4,11 @@
 to the GPU. Only max_width is changed: down the ladder until the estimate fits, and one more
 step after an out-of-memory retry (RAM or VRAM; 3DGRUT has no densify knobs exposed here).
 """
+
 import sys
 import gsp_fit as F
 
-BASE_RAM = 3000          # MiB: python, torch, CUDA context, slang JIT
+BASE_RAM = 3000  # MiB: python, torch, CUDA context, slang JIT
 BASE_VRAM = 1200
 GROWTH = 3.0
 BYTES_PER_GAUSSIAN = 1100
@@ -34,8 +35,10 @@ ram, vram, w = estimate(mw)
 while (ram > bram or vram > bvram) and F.next_width(w):
     mw = F.next_width(w)
     ram, vram, w = estimate(mw)
-print(f'{n} images {W}x{H} -> train width {w}; estimate RAM {ram:.0f} MiB (budget {bram}), '
-      f'VRAM {vram:.0f} MiB (budget {bvram}); attempt {attempt}{" after " + reason if reason else ""}')
+print(
+    f'{n} images {W}x{H} -> train width {w}; estimate RAM {ram:.0f} MiB (budget {bram}), '
+    f'VRAM {vram:.0f} MiB (budget {bvram}); attempt {attempt}{" after " + reason if reason else ""}'
+)
 if ram > bram or vram > bvram:
     print('warning: estimate over budget even at the smallest width; trying anyway', file=sys.stderr)
 F.need('ram', ram)

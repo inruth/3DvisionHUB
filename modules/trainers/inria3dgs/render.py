@@ -4,9 +4,14 @@ Rendered at the width the model was trained at (model/gsp_train.json; fit may ha
 A model trained with exposure renders every view with its own or a borrowed exposure (lib/gsp_exposure.py),
 applied by the vendored renderer before clamping.
 """
-import math, os, sys
+
+import math
+import os
+import sys
 import gsp
-import numpy as np, torch, cv2
+import numpy as np
+import torch
+import cv2
 
 E = os.environ
 sys.path.insert(0, os.path.join(E['GSP_ROOT'], 'lib'))
@@ -20,7 +25,10 @@ from utils.graphics_utils import getProjectionMatrix
 
 
 class Pipe:
-    debug = False; antialiasing = False; compute_cov3D_python = False; convert_SHs_python = False
+    debug = False
+    antialiasing = False
+    compute_cov3D_python = False
+    convert_SHs_python = False
 
 
 model = E['GSP_IN_MODEL']
@@ -46,7 +54,9 @@ with torch.no_grad():
         fovx, fovy = 2 * math.atan(W / 2 / fx), 2 * math.atan(H / 2 / fy)
         proj = getProjectionMatrix(0.01, 100.0, fovx, fovy).T.cuda()
         R, t = world_to_cam(im)
-        Wv = np.eye(4); Wv[:3, :3] = R; Wv[:3, 3] = t
+        Wv = np.eye(4)
+        Wv[:3, :3] = R
+        Wv[:3, 3] = t
         wv = torch.tensor(Wv, dtype=torch.float32).T.cuda()
         cam = MiniCam(W, H, fovy, fovx, 0.01, 100.0, wv, wv.unsqueeze(0).bmm(proj.unsqueeze(0)).squeeze(0))
         if borrow:

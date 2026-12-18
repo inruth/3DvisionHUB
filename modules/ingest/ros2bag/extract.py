@@ -3,8 +3,13 @@
 Generic on purpose: no topic names, extrinsics or masks of a particular rig.
 Frame selection is time based (fps) with an optional sharpest-in-window pick.
 """
-import json, os, sys
-import numpy as np, cv2
+
+import json
+import os
+import sys
+import numpy as np
+import cv2
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gsp
 from baglib import IMAGE_TYPES, inventory, messages, stamp
@@ -41,18 +46,24 @@ class Decoder:
             ch = {'mono8': 1, '8uc1': 1, 'rgb8': 3, 'bgr8': 3, '8uc3': 3, 'rgba8': 4, 'bgra8': 4}.get(enc)
             if ch is None:
                 sys.exit(f'unsupported Image encoding {msg.encoding}')
-            a = a[:, :msg.width * ch].reshape(msg.height, msg.width, ch)
-            conv = {'mono8': cv2.COLOR_GRAY2BGR, '8uc1': cv2.COLOR_GRAY2BGR, 'rgb8': cv2.COLOR_RGB2BGR,
-                    'rgba8': cv2.COLOR_RGBA2BGR, 'bgra8': cv2.COLOR_BGRA2BGR}.get(enc)
+            a = a[:, : msg.width * ch].reshape(msg.height, msg.width, ch)
+            conv = {
+                'mono8': cv2.COLOR_GRAY2BGR,
+                '8uc1': cv2.COLOR_GRAY2BGR,
+                'rgb8': cv2.COLOR_RGB2BGR,
+                'rgba8': cv2.COLOR_RGBA2BGR,
+                'bgra8': cv2.COLOR_BGRA2BGR,
+            }.get(enc)
             return [cv2.cvtColor(a, conv) if conv is not None else a.copy()]
         # foxglove CompressedVideo: a stream; one packet may give 0..n frames
         import av
+
         if self.ctx is None:
             self.ctx = av.CodecContext.create({'h265': 'hevc'}.get(msg.format, msg.format), 'r')
             self.ctx.thread_type = 'AUTO'
         try:
             return [f.to_ndarray(format='bgr24') for f in self.ctx.decode(av.Packet(bytes(msg.data)))]
-        except av.error.InvalidDataError:      # stream starts before the first keyframe
+        except av.error.InvalidDataError:  # stream starts before the first keyframe
             return []
 
 
@@ -68,11 +79,11 @@ def pinhole_views(W, H, n, fov, pitch, size):
     for k in range(n):
         y, p = 2 * np.pi * k / n, np.radians(pitch)
         fw = np.array([np.cos(p) * np.cos(y), np.cos(p) * np.sin(y), np.sin(p)])
-        rt = np.array([np.sin(y), -np.cos(y), 0.])
+        rt = np.array([np.sin(y), -np.cos(y), 0.0])
         d = rays @ np.column_stack([rt, np.cross(fw, rt), fw]).T
-        az = np.arctan2(d[..., 1], d[..., 0]); el = np.arctan2(d[..., 2], np.hypot(d[..., 0], d[..., 1]))
-        views.append(((((0.5 - az / (2 * np.pi)) * W - 0.5) % W).astype(np.float32),
-                      ((0.5 - el / np.pi) * H - 0.5).astype(np.float32)))
+        az = np.arctan2(d[..., 1], d[..., 0])
+        el = np.arctan2(d[..., 2], np.hypot(d[..., 0], d[..., 1]))
+        views.append(((((0.5 - az / (2 * np.pi)) * W - 0.5) % W).astype(np.float32), ((0.5 - el / np.pi) * H - 0.5).astype(np.float32)))
     return views, S, f
 
 
@@ -81,7 +92,7 @@ start, dur = float(P('start_s')), float(P('duration_s'))
 n_views = int(P('equirect_views'))
 os.makedirs(os.path.join(OUT, 'images'), exist_ok=True)
 dec, views, rows, t0 = Decoder(), None, [], None
-best = None                       # (window, sharpness, time, frame) of the current window
+best = None  # (window, sharpness, time, frame) of the current window
 
 
 def sharpness(img):
@@ -94,14 +105,19 @@ def write(t, img):
     i = len(rows) + 1
     if n_views:
         if views is None:
-            views, S, f = pinhole_views(img.shape[1], img.shape[0], n_views, float(P('view_fov')),
-                                        float(P('view_pitch')), int(P('view_size')))
-            json.dump({'model': 'PINHOLE', 'size': S, 'params': [f, f, S / 2, S / 2], 'n_views': n_views,
-                       'pitch': float(P('view_pitch'))}, open(os.path.join(OUT, 'views.json'), 'w'), indent=1)
+            views, S, f = pinhole_views(img.shape[1], img.shape[0], n_views, float(P('view_fov')), float(P('view_pitch')), int(P('view_size')))
+            json.dump(
+                {'model': 'PINHOLE', 'size': S, 'params': [f, f, S / 2, S / 2], 'n_views': n_views, 'pitch': float(P('view_pitch'))},
+                open(os.path.join(OUT, 'views.json'), 'w'),
+                indent=1,
+            )
         for k, (mx, my) in enumerate(views):
             os.makedirs(os.path.join(OUT, 'images', f'v{k}'), exist_ok=True)
-            cv2.imwrite(os.path.join(OUT, 'images', f'v{k}', f'{i:05d}.jpg'),
-                        cv2.remap(img, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP), [cv2.IMWRITE_JPEG_QUALITY, 95])
+            cv2.imwrite(
+                os.path.join(OUT, 'images', f'v{k}', f'{i:05d}.jpg'),
+                cv2.remap(img, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP),
+                [cv2.IMWRITE_JPEG_QUALITY, 95],
+            )
     else:
         cv2.imwrite(os.path.join(OUT, 'images', f'frame_{i:05d}.jpg'), img, [cv2.IMWRITE_JPEG_QUALITY, 95])
     rows.append((f'{i:05d}', t))
@@ -121,10 +137,12 @@ for k_msg, (_, msg, tb) in enumerate(messages(BAG, [topic])):
         if dur and rel > start + dur:
             break
         if fps <= 0:
-            write(ts, img); continue
+            write(ts, img)
+            continue
         win = int((rel - start) * fps)
         if best is not None and win != best[0]:
-            write(best[2], best[3]); best = None
+            write(best[2], best[3])
+            best = None
         s = sharpness(img) if sharp_pick else 0.0
         if best is None or s > best[1]:
             best = (win, s, ts, img)

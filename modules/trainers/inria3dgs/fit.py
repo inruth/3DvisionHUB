@@ -6,12 +6,16 @@ Adam state, rasterizer buffers). Order of changes: data_device cuda -> cpu, then
 down the ladder. After an out-of-memory retry: RAM -> one more width step; VRAM -> stop
 densifying earlier, coarser threshold, continue from the newest checkpoint.
 """
-import glob, os, re, sys
+
+import glob
+import os
+import re
+import sys
 import gsp_fit as F
 
-BASE_RAM = 2600          # MiB: python, torch, CUDA context, PIL while loading (measured)
-BASE_VRAM = 900          # MiB: CUDA context, rasterizer workspace
-GROWTH = 3.0             # final Gaussians / init points (indoor LiDAR capture: 300k -> ~750k)
+BASE_RAM = 2600  # MiB: python, torch, CUDA context, PIL while loading (measured)
+BASE_VRAM = 900  # MiB: CUDA context, rasterizer workspace
+GROWTH = 3.0  # final Gaussians / init points (indoor LiDAR capture: 300k -> ~750k)
 BYTES_PER_GAUSSIAN = 1100
 
 n, W, H = F.dataset_images(F.E['GSP_IN_DATASET'])
@@ -41,8 +45,7 @@ elif reason == 'vram':
     else:
         until = max(3000, int(until * 0.75) // 100 * 100)
         grad = round(grad * 1.5, 6)
-    ckpts = sorted(glob.glob(os.path.join(F.E['GSP_OUT'], 'model', 'chkpnt*.pth')),
-                   key=lambda p: int(re.findall(r'\d+', os.path.basename(p))[0]))
+    ckpts = sorted(glob.glob(os.path.join(F.E['GSP_OUT'], 'model', 'chkpnt*.pth')), key=lambda p: int(re.findall(r'\d+', os.path.basename(p))[0]))
     if ckpts:
         F.set_param('start_checkpoint', ckpts[-1])
 
@@ -54,8 +57,10 @@ while ram > bram and F.next_width(w):
     mw = F.next_width(w)
     ram, vram, w = estimate(mw, dev)
 
-print(f'{n} images {W}x{H} -> train width {w}, data_device {dev}; estimate RAM {ram:.0f} MiB '
-      f'(budget {bram}), VRAM {vram:.0f} MiB (budget {bvram}); attempt {attempt}{" after " + reason if reason else ""}')
+print(
+    f'{n} images {W}x{H} -> train width {w}, data_device {dev}; estimate RAM {ram:.0f} MiB '
+    f'(budget {bram}), VRAM {vram:.0f} MiB (budget {bvram}); attempt {attempt}{" after " + reason if reason else ""}'
+)
 if ram > bram:
     print(f'warning: even at {w}px the estimate is over the RAM budget; trying anyway', file=sys.stderr)
 F.need('ram', ram)

@@ -1,5 +1,9 @@
 """Write bag_manifest.json: every topic with type, count, rate and sensor kind."""
-import json, os, sys
+
+import json
+import os
+import sys
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from baglib import inventory
 

@@ -1,0 +1,13 @@
+# Python lint and format settings (ruff check / ruff format); CI runs both as checks.
+line-length = 160
+target-version = "py310"
+extend-include = ["bin/gsp"]                       # the Python runner has no .py extension
+extend-exclude = ["vendor", "local", "data", "app/target"]
+
+[lint]
+# Kept as the code is written: E402 imports after setting up sys.path, E701/E702 two short
+# statements on one line, E731 short named lambdas, E741 `l` as a name
+ignore = ["E402", "E701", "E702", "E731", "E741"]
+
+[format]
+quote-style = "preserve"     # the code mixes ' and "; keep each file as it is

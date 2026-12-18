@@ -11,6 +11,7 @@ interpolated between the nearest earlier and later moments. Auto-exposure change
 time, so the neighbours' transform is a good estimate; the identity (the scene's mean colour) is
 not: on an indoor LiDAR capture it cost held-out views 3.5 dB.
 """
+
 import json
 import os
 import re
@@ -27,8 +28,7 @@ def load(model_dir):
 
 
 def save(model_dir, table):
-    json.dump({k: np.asarray(v).tolist() for k, v in table.items()},
-              open(os.path.join(model_dir, 'exposure.json'), 'w'))
+    json.dump({k: np.asarray(v).tolist() for k, v in table.items()}, open(os.path.join(model_dir, 'exposure.json'), 'w'))
 
 
 class Borrow:
@@ -53,7 +53,7 @@ class Borrow:
             t = float(m.group(1))
         except ValueError:
             return None
-        return (d, b[:m.start(1)] + '#' + b[m.end(1):]), t
+        return (d, b[: m.start(1)] + '#' + b[m.end(1) :]), t
 
     def for_view(self, name):
         """(3x4 array, how) with how in own / interpolated / nearest / identity."""

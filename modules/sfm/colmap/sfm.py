@@ -6,7 +6,13 @@
 3. mapper, 4. keep the sub-model with the most registered images,
 5. image_undistorter for the images and, if present, for the masks too.
 """
-import glob, math, os, shutil, subprocess, sys
+
+import glob
+import math
+import os
+import shutil
+import subprocess
+import sys
 import pycolmap
 from PIL import Image
 import gsp
@@ -34,7 +40,6 @@ has_masks = os.path.isdir(MSK)
 print(f'{n_img} images, masks: {has_masks}')
 
 
-
 def focal_prior(model, fov_deg):
     """Initial COLMAP camera params from a horizontal FOV, principal point at the centre and
     zero distortion. All images must share one size."""
@@ -45,10 +50,10 @@ def focal_prior(model, fov_deg):
                 sizes.add(im.size)
     if len(sizes) != 1:
         sys.exit(f'fov_deg needs images of one size, found {sorted(sizes)}; use camera_params or no prior')
-    (w, h), = sizes
+    ((w, h),) = sizes
     half = math.radians(fov_deg) / 2
     fisheye = 'FISHEYE' in model
-    f = (w / 2) / (half if fisheye else math.tan(half))      # equidistant fisheye: r = f * theta
+    f = (w / 2) / (half if fisheye else math.tan(half))  # equidistant fisheye: r = f * theta
     cx, cy = w / 2, h / 2
     n_dist = {'OPENCV_FISHEYE': 4, 'OPENCV': 4, 'PINHOLE': 0, 'SIMPLE_PINHOLE': 0, 'SIMPLE_RADIAL': 1, 'RADIAL': 2}[model]
     head = [f, f, cx, cy] if model in ('OPENCV_FISHEYE', 'OPENCV', 'PINHOLE') else [f, cx, cy]
@@ -59,14 +64,26 @@ def focal_prior(model, fov_deg):
 model = P('camera_model')
 cam_params = P('camera_params').strip() or (focal_prior(model, float(P('fov_deg'))) if float(P('fov_deg')) > 0 else '')
 if 'FISHEYE' in model and not cam_params:
-    sys.exit(f'{model} needs a focal prior (COLMAP >= 4 rejects fisheye pairs without one): '
-             'set sfm.colmap param fov_deg (horizontal field of view) or camera_params')
+    sys.exit(
+        f'{model} needs a focal prior (COLMAP >= 4 rejects fisheye pairs without one): set sfm.colmap param fov_deg (horizontal field of view) or camera_params'
+    )
 
 gsp.stage('features')
-colmap('feature_extractor', '--database_path', DB, '--image_path', IMG,
-       '--ImageReader.single_camera', P('single_camera'), '--ImageReader.camera_model', model,
-       *(['--ImageReader.camera_params', cam_params] if cam_params else []),
-       '--FeatureExtraction.use_gpu', gpu, *(['--ImageReader.mask_path', MSK] if has_masks else []))
+colmap(
+    'feature_extractor',
+    '--database_path',
+    DB,
+    '--image_path',
+    IMG,
+    '--ImageReader.single_camera',
+    P('single_camera'),
+    '--ImageReader.camera_model',
+    model,
+    *(['--ImageReader.camera_params', cam_params] if cam_params else []),
+    '--FeatureExtraction.use_gpu',
+    gpu,
+    *(['--ImageReader.mask_path', MSK] if has_masks else []),
+)
 
 matcher = P('matcher')
 if matcher == 'auto':
@@ -74,14 +91,12 @@ if matcher == 'auto':
     print(f'matcher auto -> {matcher}')
 gsp.stage(f'matching ({matcher})')
 if matcher == 'sequential':
-    colmap('sequential_matcher', '--database_path', DB, '--SequentialMatching.overlap', P('overlap'),
-           '--FeatureMatching.use_gpu', gpu)
+    colmap('sequential_matcher', '--database_path', DB, '--SequentialMatching.overlap', P('overlap'), '--FeatureMatching.use_gpu', gpu)
 else:
     colmap('exhaustive_matcher', '--database_path', DB, '--FeatureMatching.use_gpu', gpu)
 
 gsp.stage('mapping')
-colmap('mapper', '--database_path', DB, '--image_path', IMG, '--output_path', os.path.join(WORK, 'sparse'),
-       '--Mapper.ba_global_function_tolerance=0.000001')
+colmap('mapper', '--database_path', DB, '--image_path', IMG, '--output_path', os.path.join(WORK, 'sparse'), '--Mapper.ba_global_function_tolerance=0.000001')
 
 models = []
 for p in sorted(glob.glob(os.path.join(WORK, 'sparse', '*'))):
@@ -91,7 +106,9 @@ for p in sorted(glob.glob(os.path.join(WORK, 'sparse', '*'))):
 if not models:
     sys.exit('COLMAP produced no model')
 reg, _, best = max(models)
-gsp.metric('registered', reg); gsp.metric('images', n_img); gsp.metric('models', len(models))
+gsp.metric('registered', reg)
+gsp.metric('images', n_img)
+gsp.metric('models', len(models))
 gsp.stage('undistort')
 print(f'using {os.path.basename(best)}: {reg} of {n_img} images registered ({len(models)} model(s))')
 if reg < int(P('min_registered')):
@@ -110,13 +127,13 @@ if has_masks:
             rel = os.path.relpath(os.path.join(root, f), IMG)
             os.makedirs(os.path.dirname(os.path.join(tmp_in, rel)), exist_ok=True)
             os.symlink(os.path.join(MSK, rel + '.png'), os.path.join(tmp_in, rel))
-    colmap('image_undistorter', '--image_path', tmp_in, '--input_path', best, '--output_path', tmp_out,
-           '--output_type', 'COLMAP')
+    colmap('image_undistorter', '--image_path', tmp_in, '--input_path', best, '--output_path', tmp_out, '--output_type', 'COLMAP')
     for root, _, files in os.walk(os.path.join(tmp_out, 'images')):
         for f in files:
             rel = os.path.relpath(os.path.join(root, f), os.path.join(tmp_out, 'images'))
             dst = os.path.join(DS, 'masks', rel + '.png')
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.move(os.path.join(root, f), dst)   # undistorter pads with black = masked, as wanted
-    shutil.rmtree(tmp_in); shutil.rmtree(tmp_out)
+            shutil.move(os.path.join(root, f), dst)  # undistorter pads with black = masked, as wanted
+    shutil.rmtree(tmp_in)
+    shutil.rmtree(tmp_out)
 print(f'dataset -> {DS}')

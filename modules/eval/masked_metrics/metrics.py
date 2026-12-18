@@ -5,10 +5,14 @@ Per-view rows -> per_view.json; summary (+ per first sub-folder, e.g. per rig vi
 Images are read and resized on worker threads while the GPU scores the previous ones; all the maths
 runs on the GPU.
 """
-import json, os
+
+import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 import gsp
-import numpy as np, cv2, torch
+import numpy as np
+import cv2
+import torch
 from torchmetrics.functional.image import structural_similarity_index_measure as ssim_fn
 
 E = os.environ
@@ -17,6 +21,7 @@ MAX_W = int(E['GSP_P_MAX_WIDTH'])
 lp = None
 if E['GSP_P_LPIPS'] == '1':
     from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
+
     lp = LearnedPerceptualImagePatchSimilarity(net_type='vgg', normalize=True).cuda().net.eval()
 
 img_root = os.path.join(TEST, 'images')
@@ -36,8 +41,7 @@ def load(rel):
     h, w = pr.shape[:2]
     gt = cv2.resize(cv2.imread(os.path.join(img_root, rel)), (w, h), interpolation=cv2.INTER_AREA)
     mp = os.path.join(TEST, 'masks', rel + '.png')
-    m = (cv2.resize(cv2.imread(mp, 0), (w, h), interpolation=cv2.INTER_NEAREST) > 127
-         if os.path.exists(mp) else np.ones((h, w), bool))
+    m = cv2.resize(cv2.imread(mp, 0), (w, h), interpolation=cv2.INTER_NEAREST) > 127 if os.path.exists(mp) else np.ones((h, w), bool)
     return rel, np.ascontiguousarray(pr[..., ::-1]), np.ascontiguousarray(gt[..., ::-1]), m
 
 
@@ -49,9 +53,9 @@ def gpu(a):
 def score(rel, pr, gt, m):
     m = gpu(m)
     mf = m[None].float()
-    pr = gpu(pr).permute(2, 0, 1).float().div_(255) * mf                # 3 x H x W, masked area black
+    pr = gpu(pr).permute(2, 0, 1).float().div_(255) * mf  # 3 x H x W, masked area black
     gt = gpu(gt).permute(2, 0, 1).float().div_(255) * mf
-    P, G = pr[:, m].T.double(), gt[:, m].T.double()                    # mask pixels x 3
+    P, G = pr[:, m].T.double(), gt[:, m].T.double()  # mask pixels x 3
     psnr = -10 * torch.log10(((P - G) ** 2).mean().clamp_min(1e-10))
     # colour-corrected PSNR: best per-view affine colour map render -> GT (least squares over the
     # mask) first, so an exposure / white-balance difference of the held-out photo is not scored.
@@ -60,15 +64,14 @@ def score(rel, pr, gt, m):
     A = torch.from_numpy(np.linalg.lstsq((X.T @ X).cpu().numpy(), (X.T @ G).cpu().numpy(), rcond=None)[0]).cuda()
     psnr_cc = -10 * torch.log10(((X @ A).clamp(0, 1) - G).pow(2).mean().clamp_min(1e-10))
     _, smap = ssim_fn(pr[None], gt[None], data_range=1.0, return_full_image=True)
-    row = {'image': rel, 'psnr': float(psnr), 'psnr_cc': float(psnr_cc), 'ssim': float(smap[0].mean(0)[m].mean()),
-           'valid_frac': float(m.float().mean())}
+    row = {'image': rel, 'psnr': float(psnr), 'psnr_cc': float(psnr_cc), 'ssim': float(smap[0].mean(0)[m].mean()), 'valid_frac': float(m.float().mean())}
     if lp is not None:
         row['lpips'] = float(lp(pr[None], gt[None], normalize=True))
     return row
 
 
 rows, AHEAD = [], 8
-with ThreadPoolExecutor(4) as pool:                                 # reads ahead while the GPU works
+with ThreadPoolExecutor(4) as pool:  # reads ahead while the GPU works
     pending = [pool.submit(load, f) for f in files[:AHEAD]]
     for k in range(len(files)):
         item = pending.pop(0).result()
@@ -77,11 +80,17 @@ with ThreadPoolExecutor(4) as pool:                                 # reads ahea
         gsp.progress(len(rows), len(files), 'images')
         rows.append(score(*item))
 
+
 def summarize(rs):
     ps = np.array([r['psnr'] for r in rs])
-    s = {'n': len(rs), 'psnr': ps.mean(), 'psnr_p5': np.percentile(ps, 5), 'psnr_min': ps.min(),
-         'psnr_cc': np.mean([r['psnr_cc'] for r in rs]),
-         'ssim': np.mean([r['ssim'] for r in rs])}
+    s = {
+        'n': len(rs),
+        'psnr': ps.mean(),
+        'psnr_p5': np.percentile(ps, 5),
+        'psnr_min': ps.min(),
+        'psnr_cc': np.mean([r['psnr_cc'] for r in rs]),
+        'ssim': np.mean([r['ssim'] for r in rs]),
+    }
     if 'lpips' in rs[0]:
         s['lpips'] = np.mean([r['lpips'] for r in rs])
     return {k: (v if k == 'n' else float(v)) for k, v in s.items()}
@@ -98,5 +107,6 @@ for k in ('n', 'psnr', 'psnr_p5', 'psnr_cc', 'ssim', 'lpips'):
         gsp.metric(k, round(summary['all'][k], 4))
 print(f'{"group":<10}{"n":>6}{"PSNR":>8}{"p5":>7}{"min":>7}{"PSNRcc":>8}{"SSIM":>8}{"LPIPS":>8}')
 for k, s in summary.items():
-    print(f'{k:<10}{s["n"]:>6}{s["psnr"]:>8.2f}{s["psnr_p5"]:>7.2f}{s["psnr_min"]:>7.2f}{s["psnr_cc"]:>8.2f}{s["ssim"]:>8.4f}'
-          f'{s.get("lpips", float("nan")):>8.4f}')
+    print(
+        f'{k:<10}{s["n"]:>6}{s["psnr"]:>8.2f}{s["psnr_p5"]:>7.2f}{s["psnr_min"]:>7.2f}{s["psnr_cc"]:>8.2f}{s["ssim"]:>8.4f}{s.get("lpips", float("nan")):>8.4f}'
+    )

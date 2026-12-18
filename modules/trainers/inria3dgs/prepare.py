@@ -5,8 +5,13 @@
 - init point cloud (any x y z [rgb] .ply) -> sparse/0/points3D.ply in Inria's own layout
 - prints the -r value that caps the width at max_width
 """
-import os, shutil, sys
-import numpy as np, cv2
+
+import os
+import shutil
+import sys
+import numpy as np
+import cv2
+
 sys.path.insert(0, os.path.join(os.environ['GSP_ROOT'], 'lib'))
 from colmap_io import read_ply_points
 
@@ -42,15 +47,19 @@ dep = os.path.join(SRC, 'depths')
 if os.path.isdir(dep) and float(E.get('GSP_P_DEPTH_WEIGHT', '0')) > 0:
     # Inria -d: depths/<name>.png (uint16 inverse depth) + sparse/0/depth_params.json per image
     import json
+
     os.symlink(os.path.realpath(dep), os.path.join(WORK, 'depths'))
     dp = json.load(open(os.path.join(dep, 'depth_params.json')))
-    json.dump({os.path.splitext(n)[0]: {'scale': dp['scale'], 'offset': dp.get('offset', 0.0)} for n in names},
-              open(os.path.join(WORK, 'sparse/0/depth_params.json'), 'w'))
+    json.dump(
+        {os.path.splitext(n)[0]: {'scale': dp['scale'], 'offset': dp.get('offset', 0.0)} for n in names},
+        open(os.path.join(WORK, 'sparse/0/depth_params.json'), 'w'),
+    )
     log(f'depth maps: {dep} (weight {E["GSP_P_DEPTH_WEIGHT"]})')
 
 if 'GSP_IN_INIT' in E:
     sys.path.insert(0, os.path.join(E['GSP_VENDOR'], 'gaussian-splatting'))
     from scene.dataset_readers import storePly
+
     xyz, rgb = read_ply_points(E['GSP_IN_INIT'])
     storePly(os.path.join(WORK, 'sparse/0/points3D.ply'), xyz, rgb)
     log(f'init: {len(xyz):,} points from {E["GSP_IN_INIT"]}')

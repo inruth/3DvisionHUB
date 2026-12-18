@@ -3,15 +3,20 @@
 Model: torchvision Mask R-CNN ResNet-50 FPN v2, COCO weights (BSD-3), ~/.cache/torch on first use.
 Writes masks/<image>.png (255 = use, 0 = ignore) for every image; an existing mask is kept and ANDed.
 """
-import json, os, shutil, sys
+
+import json
+import os
+import shutil
 import gsp
-import numpy as np, cv2, torch
+import numpy as np
+import cv2
+import torch
 from torchvision.models.detection import maskrcnn_resnet50_fpn_v2, MaskRCNN_ResNet50_FPN_V2_Weights
 
 E = os.environ
 SRC, OUT = E['GSP_IN_DATASET'], os.path.join(E['GSP_OUT'], 'dataset')
 SCORE, DIL, MAXS = float(E['GSP_P_SCORE']), int(E['GSP_P_DILATE_PX']), int(E['GSP_P_MAX_SIDE'])
-PERSON = 1                                          # COCO label
+PERSON = 1  # COCO label
 
 shutil.rmtree(OUT, ignore_errors=True)
 os.makedirs(OUT)
@@ -35,8 +40,7 @@ with torch.no_grad():
         x = torch.from_numpy(small[..., ::-1].copy()).cuda().permute(2, 0, 1).half() / 255.0
         o = model([x])[0]
         keep = (o['labels'] == PERSON) & (o['scores'] >= SCORE)
-        person = (o['masks'][keep, 0] > 0.5).any(0).cpu().numpy().astype(np.uint8) * 255 if keep.any() \
-            else np.zeros(small.shape[:2], np.uint8)
+        person = (o['masks'][keep, 0] > 0.5).any(0).cpu().numpy().astype(np.uint8) * 255 if keep.any() else np.zeros(small.shape[:2], np.uint8)
         if s < 1:
             person = cv2.resize(person, (w, h), interpolation=cv2.INTER_LINEAR)
             person = np.where(person > 127, 255, 0).astype(np.uint8)

@@ -12,7 +12,10 @@ Free space as seen from the training cameras is used instead:
 
 LiDAR misses glass, black and very thin objects; anything the LiDAR did not see stays.
 """
-import json, os, sys
+
+import json
+import os
+import sys
 import gsp
 import numpy as np
 from plyfile import PlyData, PlyElement
@@ -32,11 +35,13 @@ margin, rel, every = float(P('margin_cm')) / 100, float(P('rel')), int(P('every'
 cams, imgs, _ = read_model(os.path.join(E['GSP_IN_CAMERAS'], 'sparse/0'))
 imgs = imgs[::every]
 Pm = read_ply_points(E['GSP_IN_MAP'])[0].astype(np.float32)
-ply = PlyData.read(E['GSP_IN_SPLAT']); v = ply['vertex'].data
+ply = PlyData.read(E['GSP_IN_SPLAT'])
+v = ply['vertex'].data
 G = np.stack([v['x'], v['y'], v['z']], 1).astype(np.float32)
 op = 1 / (1 + np.exp(-v['opacity'].astype(np.float64)))
 
-seen = np.zeros(len(G), np.int32); front = np.zeros(len(G), np.int32)
+seen = np.zeros(len(G), np.int32)
+front = np.zeros(len(G), np.int32)
 for im in gsp.track(imgs, label='cameras'):
     c = cams[im['camera_id']]
     s = int(P('res')) / c['width']
@@ -46,18 +51,21 @@ for im in gsp.track(imgs, label='cameras'):
 
     def project(X):
         k = X[:, 2] > 0.1
-        u = np.full(len(X), -1); w = np.full(len(X), -1)
-        u[k] = np.floor(fx * X[k, 0] / X[k, 2] + cx); w[k] = np.floor(fy * X[k, 1] / X[k, 2] + cy)
+        u = np.full(len(X), -1)
+        w = np.full(len(X), -1)
+        u[k] = np.floor(fx * X[k, 0] / X[k, 2] + cx)
+        w[k] = np.floor(fy * X[k, 1] / X[k, 2] + cy)
         return k & (u >= 0) & (u < Wd) & (w >= 0) & (w < Hd), u, w
 
     X = Pm @ R.T + t
     ok, u, w = project(X)
     zb = np.full(Wd * Hd, np.inf, np.float32)
     np.minimum.at(zb, w[ok] * Wd + u[ok], X[ok, 2])
-    zb = grey_erosion(zb.reshape(Hd, Wd), size=(3, 3))          # fill small holes with nearest surface
+    zb = grey_erosion(zb.reshape(Hd, Wd), size=(3, 3))  # fill small holes with nearest surface
     Y = G @ R.T + t
     vis, gu, gw = project(Y)
-    zl = np.full(len(G), np.inf, np.float32); zl[vis] = zb[gw[vis], gu[vis]]
+    zl = np.full(len(G), np.inf, np.float32)
+    zl[vis] = zb[gw[vis], gu[vis]]
     vis &= np.isfinite(zl)
     seen += vis
     front[vis] += Y[vis, 2] < zl[vis] - (margin + rel * zl[vis])
@@ -69,9 +77,13 @@ if kb > 0:
     rm &= rgb @ np.array([0.299, 0.587, 0.114]) < kb
 out = E['GSP_OUT']
 PlyData([PlyElement.describe(v[~rm], 'vertex')], text=False).write(os.path.join(out, 'splat.ply'))
-stats = {'in': int(len(v)), 'removed': int(rm.sum()), 'removed_frac': float(rm.mean()), 'cameras_used': len(imgs),
-         'rule': {'margin_m': margin, 'rel': rel, 'front_frac': ff, 'keep_bright': kb,
-                  'min_views': int(P('min_views')), 'max_opacity': float(P('max_opacity'))}}
+stats = {
+    'in': int(len(v)),
+    'removed': int(rm.sum()),
+    'removed_frac': float(rm.mean()),
+    'cameras_used': len(imgs),
+    'rule': {'margin_m': margin, 'rel': rel, 'front_frac': ff, 'keep_bright': kb, 'min_views': int(P('min_views')), 'max_opacity': float(P('max_opacity'))},
+}
 json.dump(stats, open(os.path.join(out, 'stats.json'), 'w'), indent=1)
 gsp.metric('removed_frac', round(stats['removed_frac'], 4))
 print(f'removed {rm.sum():,} of {len(v):,} ({rm.mean():.1%}) using {len(imgs)} cameras')

@@ -6,7 +6,9 @@ GSP_ATTEMPT and GSP_RETRY_REASON ("ram" / "vram" after an out-of-memory failure,
 It prints `@gsp need ram|vram <MiB>` (its estimate) and `@gsp set <param> <value>` (a param
 change for this attempt), and exits 0. It must be quick: no training, no full image reads.
 """
-import os, sys
+
+import os
+import sys
 
 E = os.environ
 MiB = 1024 * 1024
@@ -50,6 +52,7 @@ def dataset_images(path):
     if not files:
         raise SystemExit(f'no images under {root}')
     from PIL import Image
+
     with Image.open(files[0]) as im:
         w, h = im.size
     return len(files), w, h
