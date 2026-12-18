@@ -3,7 +3,7 @@
 //! `~/.config/gsp/machine.toml` is written once (well under a second: /proc/meminfo, one
 //! nvidia-smi call, which OOM killer runs) and then only updated when the learned headroom
 //! changes. A budget is "free now minus headroom % of the total"; the headroom grows after an
-//! out-of-memory failure and shrinks slowly after successful runs. bin/gsp does the same.
+//! out-of-memory failure and shrinks slowly after successful runs.
 use crate::util::now_iso;
 use std::path::PathBuf;
 use std::process::Command;
@@ -263,4 +263,27 @@ pub fn classify_failure(log_tail: &str, rc: i32, since_epoch: i64) -> Option<&'s
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classify_failure;
+
+    #[test]
+    fn cuda_out_of_memory() {
+        assert_eq!(classify_failure("torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB", 1, 0), Some("vram"));
+        assert_eq!(classify_failure("RuntimeError: CUBLAS_STATUS_ALLOC_FAILED when calling cublasCreate", 1, 0), Some("vram"));
+    }
+
+    #[test]
+    fn ram() {
+        assert_eq!(classify_failure("numpy.core._exceptions.MemoryError: Unable to allocate", 1, 0), Some("ram"));
+        assert_eq!(classify_failure("terminate called after throwing an instance of std::bad_alloc", 134, 0), Some("ram"));
+    }
+
+    #[test]
+    fn other_failures_are_not_retried() {
+        assert_eq!(classify_failure("ValueError: bad input", 1, 0), None);
+        assert_eq!(classify_failure("", 2, 0), None);
+    }
 }

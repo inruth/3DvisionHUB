@@ -1,22 +1,30 @@
-//! gsp-cli: headless runner with the same commands, flags and files as `bin/gsp`.
+//! gsp-cli: the headless pipeline runner (`bin/gsp` runs it). Usage: see USAGE below.
 //! The GUI starts every run through this binary (detached), so closing the window never stops
 //! a training run; the GUI only reads `run.json` / `status.json` and signals the runner.
-//!
-//!   gsp-cli list
-//!   gsp-cli show <module> [--platform P] [--profile P]
-//!   gsp-cli run <module[:entry]> --out DIR [--in NAME=PATH]... [--set P=V]... [--preset X] [--dry-run]
-//!   gsp-cli pipeline <file.toml> [--input N=PATH]... [--platform P] [--profile P] [--select CAT=MOD]...
-//!           [--set NODE.P=V]... [--enable NODE]... [--preset X] [--name RUN] [--from NODE] [--dry-run]
-//!   gsp-cli status [data/out/<run>]
-//!   gsp-cli doctor [--platform P] [--profile P] [--json]
-//!
-//! Exit codes: 0 ok, 1 an entry failed, 2 configuration error, 130 cancelled.
 use gsp_core::plan::{self, Request};
 use gsp_core::{params, runs, util, ConfigError, Context, Modules};
 use indexmap::IndexMap;
 use serde_json::Value as J;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+const USAGE: &str = "\
+usage: gsp list
+       gsp show <module> [--platform P] [--profile P]
+       gsp run <module[:entry]> --out DIR [--in NAME=PATH]... [--set P=V]... [--preset X] [--dry-run]
+       gsp pipeline <file.toml> [--input N=PATH]... [--platform P] [--profile P] [--select CAT=MOD]...
+                    [--set NODE.P=V]... [--enable NODE]... [--preset X] [--name RUN] [--from NODE] [--dry-run]
+       gsp status [data/out/<run>]
+       gsp doctor [--platform P] [--profile P] [--json]
+
+  gsp pipeline pipelines/video_to_splat.toml --input video=data/in/clip.mp4 --select trainers=gsplat
+  gsp run ingest.video --in video=data/in/clip.mp4 --out data/out/test/frames --set fps=2
+
+Param precedence: module default < profile override < pipeline node < preset < --set.
+A pipeline run writes data/out/<run>/run.json and <node>/<entry>.status.json; Ctrl+C stops it,
+--from NODE resumes. Exit codes: 0 ok, 1 an entry failed, 2 configuration error, 130 cancelled.
+More: docs/GUIDE.md (usage) and docs/MODULES.md (the module contract).
+";
 
 static CANCEL: AtomicBool = AtomicBool::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -92,9 +100,13 @@ fn root() -> PathBuf {
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
     let Some(cmd) = argv.get(1).cloned() else {
-        eprintln!("usage: gsp-cli list | show | run | pipeline | status | doctor   (see source header)");
+        eprint!("{USAGE}");
         std::process::exit(2)
     };
+    if matches!(cmd.as_str(), "help" | "-h" | "--help") {
+        print!("{USAGE}");
+        return;
+    }
     unsafe {
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);

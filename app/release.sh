@@ -64,7 +64,7 @@ cat > "$stage/RELEASE.txt" <<EOF
 GSP Studio $version ($name)
 
 The 3dgs-pipeline repo at $vtag with prebuilt binaries: bin/gsp-studio (desktop app) and
-bin/gsp-cli (runner, same commands as bin/gsp). No Rust needed.
+bin/gsp-cli (the runner, which bin/gsp runs). No Rust needed.
 
   ./setup.sh                      Python environments (needs an NVIDIA GPU, CUDA 13, uv)
   bin/gsp doctor                  what is still missing

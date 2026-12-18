@@ -1,5 +1,5 @@
 //! Planning a pipeline run (every node resolved before anything starts) and running it with a
-//! `run.json` record, exactly like `bin/gsp pipeline`.
+//! `run.json` record (`gsp pipeline`).
 use crate::context::Context;
 use crate::exec::{execute, prepare_entry, Job, Stopped};
 use crate::manifest::{Modules, Pipeline};
@@ -12,7 +12,7 @@ use sha2::Digest;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-/// What the user asked for; the same fields as `bin/gsp pipeline` flags.
+/// What the user asked for; the same fields as the `gsp pipeline` flags.
 #[derive(Debug, Clone, Default)]
 pub struct Request {
     pub pipeline: PathBuf,

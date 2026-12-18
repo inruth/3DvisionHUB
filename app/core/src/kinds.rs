@@ -1,5 +1,5 @@
 //! Cheap shape checks of external inputs against their data type (docs/MODULES.md
-//! "Data types"). Same rules and messages as `check_kind` in `bin/gsp`.
+//! "Data types").
 
 use std::io::Read;
 use std::path::Path;

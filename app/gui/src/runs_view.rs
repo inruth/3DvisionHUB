@@ -449,7 +449,7 @@ impl RunsView {
             row("time", format!("{}  to  {}   ({dur})", started.replace('T', " "), finished.unwrap_or("…").replace('T', " ")));
             row(
                 "runner",
-                format!("{} pid {} on {}", s(rec, "runner").if_empty("bin/gsp"), rec.get("pid").map(|p| p.to_string()).unwrap_or_default(), s(rec, "host")),
+                format!("{} pid {} on {}", s(rec, "runner").if_empty("gsp"), rec.get("pid").map(|p| p.to_string()).unwrap_or_default(), s(rec, "host")),
             );
         });
         ui.add_space(4.0);

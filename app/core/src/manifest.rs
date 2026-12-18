@@ -1,4 +1,4 @@
-//! module.toml, pipelines/*.toml and presets, read exactly as bin/gsp reads them.
+//! module.toml, pipelines/*.toml and presets.
 use crate::{bail_cfg, ConfigError, Result};
 use indexmap::IndexMap;
 use std::path::{Path, PathBuf};
@@ -460,7 +460,7 @@ pub fn list_presets(root: &Path) -> Vec<String> {
     v
 }
 
-/// The repo's preset wins over a local one of the same name (same as bin/gsp).
+/// The repo's preset wins over a local one of the same name.
 pub fn load_preset(root: &Path, name: &str) -> Result<Table> {
     let Some(f) = preset_dirs(root).into_iter().map(|d| d.join(format!("{name}.toml"))).find(|f| f.exists()) else {
         bail_cfg!("no preset {name:?}: {}", list_presets(root).join(" "));

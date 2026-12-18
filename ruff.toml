@@ -1,7 +1,6 @@
 # Python lint and format settings (ruff check / ruff format); CI runs both as checks.
 line-length = 160
 target-version = "py310"
-extend-include = ["bin/gsp"]                       # the Python runner has no .py extension
 extend-exclude = ["vendor", "local", "data", "app/target"]
 
 [lint]

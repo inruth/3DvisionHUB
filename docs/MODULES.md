@@ -1,9 +1,9 @@
 # Module contract
 
 Every step of the pipeline is a **module**: one folder under `modules/<category>/<name>/`
-with a `module.toml` manifest and its scripts. The future Rust app (and the reference
-runner `bin/gsp` until then) only ever reads `module.toml` files and runs entry scripts;
-it never needs to know what is inside a module.
+with a `module.toml` manifest and its scripts. The runner (`bin/gsp`, which runs `gsp-cli`)
+and the desktop app only ever read `module.toml` files and run entry scripts; they never need
+to know what is inside a module.
 
 ```
 modules/
@@ -27,8 +27,8 @@ thresholds, topic names, extrinsics or masks outside `fusion/`).
 
 ## Local overlay
 
-`local/` (git-ignored) has the same layout as the repo and is read after it by every runner
-(`bin/gsp`, `gsp-cli`, GSP Studio):
+`local/` (git-ignored) has the same layout as the repo and is read after it by the runner and
+GSP Studio:
 
 | Path | Read as |
 |---|---|
@@ -126,7 +126,7 @@ which overrides both.
 
 ### Checking a machine
 
-`[check]` says what a module needs beyond its own files. `bin/gsp doctor`, `gsp-cli doctor` and
+`[check]` says what a module needs beyond its own files. `bin/gsp doctor` and
 GSP Studio's **Setup** tab check it on this machine:
 
 ```toml
@@ -285,7 +285,7 @@ they are expected to lose their partial output.
 | `json` | one JSON file |
 | `tum_trajectory` | TUM text trajectory: `t x y z qx qy qz qw` per line |
 
-Before anything runs, the runners (`bin/gsp`, `gsp-cli`, GSP Studio) check each pipeline input against
+Before anything runs, the runner (and GSP Studio) checks each pipeline input against
 its type: a `ros2bag` must be a folder with `metadata.yaml` or `.mcap`/`.db3`, a `video` a video file,
 `point_cloud`/`splat_ply` a `.ply`, a `tum_trajectory` text whose first data line has 8 numbers, etc.
 A mismatch is a configuration error (exit 2). Types without a rule only have to exist.

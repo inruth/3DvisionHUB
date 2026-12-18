@@ -1,5 +1,5 @@
 //! `doctor`: what every module declares in `[check]` (tools on PATH, Python imports per runtime),
-//! checked on this machine. Same checks, result and text as `bin/gsp doctor`
+//! checked on this machine (`bin/gsp doctor`)
 //! (docs/MODULES.md, "Checking a machine").
 use crate::context::Context;
 use crate::manifest::Modules;
@@ -57,7 +57,7 @@ impl Report {
         self.profile_error.is_none() && self.modules.values().all(|m| m.ok)
     }
 
-    /// The text `bin/gsp doctor` prints.
+    /// The text `gsp doctor` prints.
     pub fn text(&self) -> String {
         let mut gpu = self.gpu.clone().unwrap_or_else(|| "none".into());
         if let Some(v) = self.vram_mib {
@@ -121,7 +121,7 @@ pub fn check_with_gpu(mods: &Modules, platform: &str, profile: &str, gpu: &dyn F
             res.profile = Some(m.id.clone());
             res.profile_how = Some(how.into());
         }
-        // same wording as bin/gsp's doctor: without the runner's "; pass --profile"
+        // without the runner's "; pass --profile"
         Err(e) => res.profile_error = Some(e.0.trim_end_matches("; pass --profile").to_string()),
     }
     let use_profile = res.profile.clone().or_else(|| profiles.first().map(|s| s.to_string())).unwrap_or_default();

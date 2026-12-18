@@ -1,6 +1,6 @@
 # Build and test on every push and pull request, inside Ubuntu 22.04 (the oldest glibc the
-# release binaries support). Also checks that bin/gsp and gsp-cli plan the same runs, and (job
-# checks) Rust and Python formatting, Python lint and the Python tests.
+# release binaries support), with a dry-run of every pipeline through bin/gsp; job checks: Rust and
+# Python formatting, Python lint and the Python tests.
 name: CI
 
 on:
@@ -41,7 +41,7 @@ jobs:
         run: |
           apt-get update -q
           DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
-            build-essential ca-certificates curl git pkg-config python3 python3.11 \
+            build-essential ca-certificates curl git pkg-config python3 \
             libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
 
       - uses: actions/checkout@v7
@@ -67,24 +67,20 @@ jobs:
         working-directory: app
         run: cargo test --locked --release
 
-      - name: bin/gsp and gsp-cli agree
+      - name: Dry-run every pipeline (bin/gsp)
         env:
           GSP_GPU: "NVIDIA GeForce RTX 3060, 12288, 8.6"
         run: |
           touch /tmp/clip.mp4 && mkdir -p /tmp/bag && touch /tmp/bag/metadata.yaml
           mkdir -p /tmp/ds/images /tmp/ds/sparse/0 && touch /tmp/ds/sparse/0/cameras.txt
-          norm() { sed -E 's/_[0-9]{8}_[0-9]{6}//g'; }
-          check() {
-            a="$(python3.11 bin/gsp "$@" 2>&1 | norm)"; b="$(app/target/release/gsp-cli "$@" 2>&1 | norm)"
-            if [ "$a" != "$b" ]; then echo "differs: $*"; diff <(echo "$a") <(echo "$b"); exit 1; fi
-            echo "same: $*"
-          }
-          check list
-          check pipeline pipelines/video_to_splat.toml --input video=/tmp/clip.mp4 --name ci --dry-run
-          check pipeline pipelines/video_to_splat.toml --input video=/tmp/clip.mp4 --name ci --preset gopro-wide --select trainers=gsplat --dry-run
-          check pipeline pipelines/ros2bag_to_splat.toml --input bag=/tmp/bag --name ci --profile rtx4090 --dry-run
-          check pipeline pipelines/colmap_to_splat.toml --input dataset=/tmp/ds --name ci --enable split --enable render --enable eval --dry-run
+          set -x
+          bin/gsp help >/dev/null
+          bin/gsp list
+          bin/gsp pipeline pipelines/video_to_splat.toml --input video=/tmp/clip.mp4 --name ci --dry-run
+          bin/gsp pipeline pipelines/video_to_splat.toml --input video=/tmp/clip.mp4 --name ci --preset gopro-wide --select trainers=gsplat --dry-run
+          bin/gsp pipeline pipelines/ros2bag_to_splat.toml --input bag=/tmp/bag --name ci --profile rtx4090 --dry-run
+          bin/gsp pipeline pipelines/colmap_to_splat.toml --input dataset=/tmp/ds --name ci --enable split --enable render --enable eval --dry-run
           # the rig template, copied into local/ the way docs/templates/README.md says
           mkdir -p local/modules/fusion local/pipelines
           cp -r docs/templates/fusion/myrig local/modules/fusion/ && cp docs/templates/pipelines/myrig.toml local/pipelines/
-          check pipeline local/pipelines/myrig.toml --input bag=/tmp/bag --name ci --dry-run
+          bin/gsp pipeline local/pipelines/myrig.toml --input bag=/tmp/bag --name ci --dry-run

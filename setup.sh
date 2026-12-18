@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Sets up the Python environments the modules run in, then checks the machine (bin/gsp doctor).
+# Builds the runner (gsp-cli; installs Rust with rustup if needed, unless this is a release bundle
+# with bin/gsp-cli), sets up the Python environments the modules run in, then checks the machine
+# (bin/gsp doctor).
 #
 #   ./setup.sh              gs venv: torch (CUDA 13), the Inria rasterizers from vendor/, gsplat,
 #                           pycolmap, opencv ... (enough for video -> splat with Inria 3DGS or gsplat)
@@ -31,7 +33,7 @@ while [ $# -gt 0 ]; do
     --venvs) venvs="$2"; shift ;;
     --3dgrut-dir) grut_dir="$2"; shift ;;
     --cuda) cuda="$2"; shift ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -59,6 +61,20 @@ command -v uv >/dev/null || fail "uv not found. Install it (https://docs.astral.
 for t in ffmpeg colmap; do
   command -v $t >/dev/null || echo "note: $t not found on PATH (needed later: ffmpeg for videos, colmap for poses; see bin/gsp doctor)"
 done
+
+# ---- the runner: bin/gsp runs gsp-cli (Rust); a release bundle ships it prebuilt
+if [ ! -x "$ROOT/bin/gsp-cli" ]; then
+  step "Building the runner (gsp-cli, Rust; a minute or two the first time)"
+  export PATH="$HOME/.cargo/bin:$PATH"
+  if ! command -v cargo >/dev/null; then
+    command -v cc >/dev/null || fail "no C compiler (Rust needs one to link): sudo apt install build-essential"
+    command -v curl >/dev/null || fail "curl not found: sudo apt install curl"
+    echo "Rust not found: installing it for this user with rustup (into ~/.rustup and ~/.cargo; your shell profile is not changed)"
+    curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+  fi
+  cargo build --release --locked -p gsp-cli --manifest-path "$ROOT/app/Cargo.toml"
+fi
+
 export CUDA_HOME="$cuda" PATH="$cuda/bin:$PATH" TORCH_CUDA_ARCH_LIST="$arch"
 
 # ---- gs venv

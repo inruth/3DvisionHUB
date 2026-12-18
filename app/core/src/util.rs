@@ -1,8 +1,8 @@
-//! Small helpers that must behave exactly like their Python counterparts in `bin/gsp`.
+//! Small helpers: path and variable expansion, number formatting, repo root.
 use indexmap::IndexMap;
 use std::path::{Component, Path, PathBuf};
 
-/// `${VAR}` from `env` (missing = empty), then `~` -> home, like `expand()` in bin/gsp.
+/// `${VAR}` from `env` (missing = empty), then `~` -> home.
 pub fn expand(s: &str, env: &IndexMap<String, String>) -> String {
     let re = regex::Regex::new(r"\$\{(\w+)\}").unwrap();
     let s = re.replace_all(s, |c: &regex::Captures| env.get(&c[1]).cloned().unwrap_or_default());
@@ -29,7 +29,7 @@ pub fn shlex_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
 
-/// Python `repr(float)`, so float params reach entries exactly as with bin/gsp.
+/// Python `repr(float)`, so float params reach (Python) entries as Python would print them.
 pub fn py_float(x: f64) -> String {
     if x.is_nan() {
         return "nan".into();

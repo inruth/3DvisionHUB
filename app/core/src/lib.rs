@@ -2,7 +2,7 @@
 //!
 //! Reads `module.toml` manifests, pipelines and presets, resolves the selected platform and
 //! profile, merges params, plans a pipeline run, runs entries in their own process groups and
-//! writes the same `status.json` / `run.json` files as the reference runner `bin/gsp`.
+//! writes the `status.json` / `run.json` files (docs/MODULES.md).
 //! Nothing here depends on a GUI; `gsp-cli` and `gsp-studio` are thin layers on top.
 
 pub mod context;

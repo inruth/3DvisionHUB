@@ -7,9 +7,9 @@ first run see the README's quick start; for writing modules see `MODULES.md`.
 
 ```
 3dgs-pipeline/
-├── setup.sh                   creates the Python environments, then runs bin/gsp doctor
-├── bin/gsp                    reference runner (list / show / run / pipeline / doctor)
-├── app/                       GSP Studio (Rust desktop app) and gsp-cli (same runner in Rust)
+├── setup.sh                   builds the runner, creates the Python environments, runs bin/gsp doctor
+├── bin/gsp                    the runner (list / show / run / pipeline / status / doctor): runs gsp-cli
+├── app/                       GSP Studio (Rust desktop app), gsp-cli and gsp-core (the runner)
 ├── config/
 │   ├── runtimes.toml          Python runtimes that do not depend on CUDA (ros, system)
 │   └── local.example.toml     copy to local.toml for machine-specific paths (git-ignored)
@@ -97,8 +97,8 @@ record, stopping".
 
 ## The app (GSP Studio)
 
-`app/` is the Rust desktop app (**GSP Studio**) and a Rust runner (`gsp-cli`, same commands and
-files as `bin/gsp`). The GitHub Releases have it prebuilt: download the tarball, unpack, run
+`app/` is the Rust desktop app (**GSP Studio**) and the runner (`gsp-core`, with `gsp-cli` as its
+command line, which `bin/gsp` runs). The GitHub Releases have it prebuilt: download the tarball, unpack, run
 `./setup.sh`, then `bin/gsp-studio`. From source: `cd app && cargo build --release &&
 ./target/release/gsp-studio`. See `app/README.md`.
 

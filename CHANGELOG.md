@@ -5,6 +5,10 @@ Notable changes per release. Versions follow `app/Cargo.toml`; downloads are on 
 
 ## Unreleased
 
+- One runner: `bin/gsp` now runs `gsp-cli` (Rust) instead of its own Python copy of the runner;
+  same commands and flags (`bin/gsp help` lists them). In a git checkout it builds or rebuilds
+  `gsp-cli` when needed; `setup.sh` builds it once and installs Rust with rustup if it is missing.
+  Release bundles are unchanged (`bin/gsp-cli` prebuilt).
 - Python tests in `tests/` (no GPU needed): COLMAP model I/O, hold-out split, fit helpers, failure
   classification, runner progress lines.
 - Code style: Rust formatted with `cargo fmt` (`app/rustfmt.toml`), Python linted and formatted

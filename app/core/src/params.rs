@@ -48,7 +48,7 @@ impl PVal {
         }
     }
 
-    /// How the value reaches an entry as `GSP_P_<NAME>` (`fmt()` in bin/gsp).
+    /// How the value reaches an entry as `GSP_P_<NAME>`.
     pub fn env_str(&self) -> String {
         match self {
             PVal::Bool(b) => {
@@ -79,7 +79,7 @@ impl PVal {
     }
 }
 
-/// `coerce()` in bin/gsp: only strings are converted, other values are kept.
+/// Only strings are converted, other values are kept.
 pub fn coerce(spec: &ParamSpec, v: PVal) -> Result<PVal> {
     let PVal::Str(s) = &v else { return Ok(v) };
     Ok(match spec.kind.as_str() {

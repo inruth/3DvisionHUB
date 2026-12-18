@@ -5,7 +5,7 @@ Linux desktop app for the module tree, in Rust. Three crates:
 | Crate | What it is |
 |---|---|
 | `core/` (`gsp-core`) | The module contract (`docs/MODULES.md`) as a library: reads `module.toml`, pipelines and presets, resolves platform + profile, merges params (default < profile < pipeline < preset < set), plans a run, executes entries in their own process groups, writes `status.json` / `run.json`, reads runs back. No GUI code. |
-| `cli/` (`gsp-cli`) | Headless runner with the same commands, flags, files and exit codes as `bin/gsp` (`list`, `show`, `run`, `pipeline`, `status`). |
+| `cli/` (`gsp-cli`) | The runner's command line (`list`, `show`, `run`, `pipeline`, `status`, `doctor`, `help`); `bin/gsp` runs it. |
 | `gui/` (`gsp-studio`) | egui desktop app: **New run**, **Runs**, **Modules**. |
 
 ## Get it

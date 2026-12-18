@@ -26,8 +26,8 @@ scripts/get-sample.sh              # small dataset for trying changes
 - `modules/<category>/<name>/`: one step of a pipeline, described by its `module.toml`.
   `docs/MODULES.md` is the contract: entries, inputs and outputs, params, environment variables.
 - `pipelines/*.toml`: which modules run in what order.
-- `bin/gsp` (Python) and `app/` (Rust: `gsp-core`, `gsp-cli`, `gsp-studio`) are two runners for
-  the same files. They must plan identical runs.
+- `app/` (Rust): `gsp-core` (the runner itself), `gsp-cli` (its command line; `bin/gsp` runs it,
+  rebuilding it first when the sources changed) and `gsp-studio` (the desktop app).
 - `vendor/`: third-party code with our changes listed in `vendor/README.md`.
 
 ## Adding a module
@@ -49,9 +49,7 @@ uv run --no-project --python 3.11 --with-requirements tests/requirements.txt pyt
 ```
 
 The Python tests in `tests/` need no GPU; add one when you change code in `lib/` or a module
-step that runs without a GPU. CI runs all of the above, and also checks that `bin/gsp` and `gsp-cli` print the same plan for every pipeline. If you change
-how the runner plans, resolves params or picks modules, change both runners and run a dry-run with
-each.
+step that runs without a GPU. CI runs all of the above, and a dry-run of every pipeline.
 
 ## Pull requests
 

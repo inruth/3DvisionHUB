@@ -48,7 +48,9 @@ on PATH, e.g. `sudo apt install ffmpeg colmap` if your distro's COLMAP is new en
 bin/gsp doctor        # what each step needs and whether this machine has it
 ```
 
-`setup.sh` is safe to rerun. Other locations: `--venvs DIR`, `--3dgrut-dir DIR`, `--cuda DIR`;
+`setup.sh` also builds the runner that `bin/gsp` calls (`gsp-cli`, Rust); if Rust is not
+installed it installs it for your user with rustup (a C compiler is needed: `build-essential`).
+The release bundle ships the runner prebuilt, so there it skips this. `setup.sh` is safe to rerun. Other locations: `--venvs DIR`, `--3dgrut-dir DIR`, `--cuda DIR`;
 it writes them to `config/local.toml` (git-ignored; see `config/local.example.toml`). The app's
 **Setup** tab shows the same check as `bin/gsp doctor`, with the fix for anything missing.
 
