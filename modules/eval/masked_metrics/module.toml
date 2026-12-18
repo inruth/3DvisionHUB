@@ -5,7 +5,7 @@ category    = "eval"
 select      = "many"
 description = "Score renders against a test colmap_dataset on unmasked pixels only. Same metric code for every trainer."
 
-[check]                  # what `gsp doctor` and GSP Studio's Setup screen verify
+[check]                  # what `loom doctor` and Sensorloom Studio's Setup screen verify
 imports = { gs = ["torch", "torchmetrics"] }
 hint    = "Runs in the gs runtime; ./setup.sh installs torchmetrics there."
 

@@ -9,7 +9,7 @@ or any other project space.
 ## Reporting
 
 Report a problem privately to the maintainer, [@inruth](https://github.com/inruth), through a
-[private security advisory](https://github.com/inruth/3DvisionHUB/security/advisories/new)
+[private security advisory](https://github.com/inruth/sensorloom/security/advisories/new)
 (it reaches only the maintainer; say that it is a conduct report). Reports are kept confidential.
 
 The maintainer may edit or remove comments, close threads, and block people who break these rules,

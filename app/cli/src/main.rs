@@ -1,24 +1,24 @@
-//! gsp-cli: the headless pipeline runner (`bin/gsp` runs it). Usage: see USAGE below.
+//! loom-cli: the headless pipeline runner (`bin/loom` runs it). Usage: see USAGE below.
 //! The GUI starts every run through this binary (detached), so closing the window never stops
 //! a training run; the GUI only reads `run.json` / `status.json` and signals the runner.
-use gsp_core::plan::{self, Request};
-use gsp_core::{params, runs, util, ConfigError, Context, Modules};
 use indexmap::IndexMap;
+use loom_core::plan::{self, Request};
+use loom_core::{params, runs, util, ConfigError, Context, Modules};
 use serde_json::Value as J;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const USAGE: &str = "\
-usage: gsp list
-       gsp show <module> [--platform P] [--profile P]
-       gsp run <module[:entry]> --out DIR [--in NAME=PATH]... [--set P=V]... [--preset X] [--dry-run]
-       gsp pipeline <file.toml> [--input N=PATH]... [--platform P] [--profile P] [--select CAT=MOD]...
+usage: loom list
+       loom show <module> [--platform P] [--profile P]
+       loom run <module[:entry]> --out DIR [--in NAME=PATH]... [--set P=V]... [--preset X] [--dry-run]
+       loom pipeline <file.toml> [--input N=PATH]... [--platform P] [--profile P] [--select CAT=MOD]...
                     [--set NODE.P=V]... [--enable NODE]... [--preset X] [--name RUN] [--from NODE] [--dry-run]
-       gsp status [data/out/<run>]
-       gsp doctor [--platform P] [--profile P] [--json]
+       loom status [data/out/<run>]
+       loom doctor [--platform P] [--profile P] [--json]
 
-  gsp pipeline pipelines/video_to_splat.toml --input video=data/in/clip.mp4 --select trainers=gsplat
-  gsp run ingest.video --in video=data/in/clip.mp4 --out data/out/test/frames --set fps=2
+  loom pipeline pipelines/video_to_splat.toml --input video=data/in/clip.mp4 --select trainers=gsplat
+  loom run ingest.video --in video=data/in/clip.mp4 --out data/out/test/frames --set fps=2
 
 Param precedence: module default < profile override < pipeline node < preset < --set.
 A pipeline run writes data/out/<run>/run.json and <node>/<entry>.status.json; Ctrl+C stops it,
@@ -38,7 +38,7 @@ extern "C" fn on_signal(_sig: libc::c_int) {
 }
 
 fn die(msg: impl std::fmt::Display) -> ! {
-    eprintln!("gsp: {msg}");
+    eprintln!("loom: {msg}");
     std::process::exit(2)
 }
 
@@ -94,7 +94,7 @@ fn root() -> PathBuf {
     let cwd = std::env::current_dir().unwrap_or_default();
     util::find_root(&cwd)
         .or_else(|| std::env::current_exe().ok().and_then(|e| util::find_root(&e)))
-        .unwrap_or_else(|| die("repo root not found (run inside the repo or set GSP_ROOT)"))
+        .unwrap_or_else(|| die("repo root not found (run inside the repo or set LOOM_ROOT)"))
 }
 
 fn main() {
@@ -160,7 +160,7 @@ fn cmd_show(root: &Path, a: Args) {
 
 fn cmd_doctor(root: &Path, a: Args) {
     let mods = Modules::load(root).or_die();
-    let r = gsp_core::doctor::check(&mods, &a.one("platform").unwrap_or("cuda13".into()), &a.one("profile").unwrap_or("auto".into())).or_die();
+    let r = loom_core::doctor::check(&mods, &a.one("platform").unwrap_or("cuda13".into()), &a.one("profile").unwrap_or("auto".into())).or_die();
     if a.flag("json") {
         println!("{}", serde_json::to_string_pretty(&r).unwrap());
     } else {
@@ -181,7 +181,7 @@ fn cmd_run(root: &Path, a: Args) {
     let mods = Modules::load(root).or_die();
     let mut ctx = Context::new(&mods, &a.one("platform").unwrap_or("cuda13".into()), &a.one("profile").unwrap_or("auto".into())).or_die();
     if let Some(n) = &ctx.auto_note {
-        println!("gsp: {n}");
+        println!("loom: {n}");
     }
     ctx.set_preset(root, a.one("preset").as_deref()).or_die();
     let spec = a.pos.first().unwrap_or_else(|| die("run <module[:entry]>"));
@@ -191,15 +191,15 @@ fn cmd_run(root: &Path, a: Args) {
     let cli = plan::kv(&a.many("set")).or_die();
     let r = params::resolve(m, &ctx.profile, ctx.preset.as_ref(), None, &cli).or_die();
     let inputs = plan::kv(&a.many("in")).or_die();
-    let mut job = gsp_core::exec::prepare_entry(&ctx, root, m, entry, &inputs, &out, params::values(&r), None).or_die();
-    job.env.insert("GSP_PINNED".into(), params::pinned(&r));
+    let mut job = loom_core::exec::prepare_entry(&ctx, root, m, entry, &inputs, &out, params::values(&r), None).or_die();
+    job.env.insert("LOOM_PINNED".into(), params::pinned(&r));
     plan::print_job(&job);
     if a.flag("dry-run") {
         return;
     }
     ACTIVE.store(true, Ordering::SeqCst);
-    if let Err(e) = gsp_core::exec::execute(&job, &CANCEL, true) {
-        eprintln!("gsp: {}", e.msg);
+    if let Err(e) = loom_core::exec::execute(&job, &CANCEL, true) {
+        eprintln!("loom: {}", e.msg);
         std::process::exit(exit_for(e.state));
     }
 }
@@ -220,7 +220,7 @@ fn cmd_pipeline(root: &Path, a: Args, argv: &[String]) {
     };
     let p = plan::plan(&mods, &req).or_die();
     if let Some(n) = &p.ctx.auto_note {
-        println!("gsp: {n}");
+        println!("loom: {n}");
     }
     if a.flag("dry-run") {
         for n in &p.nodes {
@@ -232,16 +232,16 @@ fn cmd_pipeline(root: &Path, a: Args, argv: &[String]) {
         return;
     }
     ACTIVE.store(true, Ordering::SeqCst);
-    let mut command = vec!["gsp-cli".to_string()];
+    let mut command = vec!["loom-cli".to_string()];
     command.extend(argv[1..].iter().cloned());
     match plan::run(&p, root, &CANCEL, true, command) {
-        Ok(o) if o.state == "ok" => println!("\ngsp: done -> {}", p.run_dir.display()),
+        Ok(o) if o.state == "ok" => println!("\nloom: done -> {}", p.run_dir.display()),
         Ok(o) => {
-            eprintln!("gsp: {}\ngsp: run {} -> {}", o.msg.unwrap_or_default(), o.state, p.run_dir.display());
+            eprintln!("loom: {}\nloom: run {} -> {}", o.msg.unwrap_or_default(), o.state, p.run_dir.display());
             std::process::exit(exit_for(o.state));
         }
         Err(e) => {
-            eprintln!("gsp: {e}");
+            eprintln!("loom: {e}");
             std::process::exit(1);
         }
     }

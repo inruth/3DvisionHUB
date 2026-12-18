@@ -1,9 +1,9 @@
-//! gsp-core: the module contract of the 3DGS pipeline repo (docs/MODULES.md) in Rust.
+//! loom-core: the module contract of the 3DGS pipeline repo (docs/MODULES.md) in Rust.
 //!
 //! Reads `module.toml` manifests, pipelines and presets, resolves the selected platform and
 //! profile, merges params, plans a pipeline run, runs entries in their own process groups and
 //! writes the `status.json` / `run.json` files (docs/MODULES.md).
-//! Nothing here depends on a GUI; `gsp-cli` and `gsp-studio` are thin layers on top.
+//! Nothing here depends on a GUI; `loom-cli` and `loom-studio` are thin layers on top.
 
 pub mod context;
 pub mod doctor;

@@ -1,4 +1,4 @@
-//! GSP Studio: desktop front end for the module tree (docs/MODULES.md).
+//! Sensorloom Studio: desktop front end for the module tree (docs/MODULES.md).
 //!
 //! - New run: pick From (recording) -> To (splat) -> Setup (camera / rig: a pipeline, maybe with a
 //!   preset), inputs, platform/profile, trainer and other slots, reconstruction options,
@@ -7,7 +7,7 @@
 //!   resume from a node, load settings back into the form.
 //! - Modules: browse categories, entries, params and the profile overrides that touch them.
 //!
-//! Runs are executed by `gsp-cli` started as a detached process, so closing this window never
+//! Runs are executed by `loom-cli` started as a detached process, so closing this window never
 //! stops a run; this app only reads run.json / status.json and signals the runner to stop.
 mod modules_view;
 mod new_run;
@@ -17,17 +17,17 @@ mod setup_view;
 mod style;
 mod viewer;
 
-use gsp_core::{manifest, util, Modules};
+use loom_core::{manifest, util, Modules};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 fn main() -> eframe::Result {
-    // gsp-studio [--compare RUN_DIR...]: open Runs > Compare with these runs ticked
+    // loom-studio [--compare RUN_DIR...]: open Runs > Compare with these runs ticked
     let args: Vec<String> = std::env::args().skip(1).collect();
     let compare: Vec<PathBuf> = match args.first().map(String::as_str) {
         Some("--compare") => args[1..].iter().map(|a| std::fs::canonicalize(a).unwrap_or_else(|_| PathBuf::from(a))).collect(),
         Some(a) => {
-            eprintln!("usage: gsp-studio [--compare RUN_DIR...]   (unknown argument {a})");
+            eprintln!("usage: loom-studio [--compare RUN_DIR...]   (unknown argument {a})");
             std::process::exit(2);
         }
         None => vec![],
@@ -36,14 +36,14 @@ fn main() -> eframe::Result {
     let root = util::find_root(&cwd).or_else(|| std::env::current_exe().ok().and_then(|e| util::find_root(&e)));
     let opts = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("GSP Studio")
-            .with_app_id("gsp-studio")
+            .with_title("Sensorloom Studio")
+            .with_app_id("loom-studio")
             .with_inner_size([1400.0, 900.0])
             .with_min_inner_size([900.0, 600.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "GSP Studio",
+        "Sensorloom Studio",
         opts,
         Box::new(move |cc| {
             style::apply(&cc.egui_ctx);
@@ -52,13 +52,13 @@ fn main() -> eframe::Result {
                 st.runs.start_compare(compare);
                 st.tab = Tab::Runs;
             }
-            match std::env::var("GSP_STUDIO_TAB").as_deref() {
+            match std::env::var("LOOM_STUDIO_TAB").as_deref() {
                 Ok("new") => st.tab = Tab::NewRun,
                 Ok("setup") => st.tab = Tab::Setup,
                 Ok("runs") => st.tab = Tab::Runs,
                 _ => {}
             }
-            if let Ok(d) = std::env::var("GSP_STUDIO_RUN") {
+            if let Ok(d) = std::env::var("LOOM_STUDIO_RUN") {
                 st.runs.select(PathBuf::from(d));
                 st.tab = Tab::Runs;
             }
@@ -115,15 +115,15 @@ struct Studio {
 }
 
 impl Studio {
-    /// GSP_STUDIO_SCREENSHOT=<file.ppm>: write the window to a PPM after GSP_STUDIO_SCREENSHOT_FRAME
-    /// frames (default 20) and quit; GSP_STUDIO_TAB=new|setup|runs picks the tab, GSP_STUDIO_RUN=<run dir>
+    /// LOOM_STUDIO_SCREENSHOT=<file.ppm>: write the window to a PPM after LOOM_STUDIO_SCREENSHOT_FRAME
+    /// frames (default 20) and quit; LOOM_STUDIO_TAB=new|setup|runs picks the tab, LOOM_STUDIO_RUN=<run dir>
     /// opens that run
     /// (docs and checks without a desktop screenshot tool).
     fn screenshot(&mut self, ctx: &eframe::egui::Context) {
         use eframe::egui;
-        let Ok(path) = std::env::var("GSP_STUDIO_SCREENSHOT") else { return };
+        let Ok(path) = std::env::var("LOOM_STUDIO_SCREENSHOT") else { return };
         self.frames += 1;
-        if self.frames == std::env::var("GSP_STUDIO_SCREENSHOT_FRAME").ok().and_then(|f| f.parse().ok()).unwrap_or(20) {
+        if self.frames == std::env::var("LOOM_STUDIO_SCREENSHOT_FRAME").ok().and_then(|f| f.parse().ok()).unwrap_or(20) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
         let shot = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
@@ -164,7 +164,7 @@ impl Studio {
         if let Some(sh) = &s.shared {
             setup_view::start(sh);
             s.new_run.init(sh);
-            if !gsp_core::runs::list(&sh.root).is_empty() {
+            if !loom_core::runs::list(&sh.root).is_empty() {
                 s.tab = Tab::Runs;
             }
         }
@@ -192,7 +192,7 @@ impl eframe::App for Studio {
         let Some(_) = &self.shared else {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.heading("Repo root not found");
-                ui.label("Start gsp-studio inside the 3dgs-pipeline repo, or set GSP_ROOT.");
+                ui.label("Start loom-studio inside the Sensorloom folder, or set LOOM_ROOT.");
             });
             return;
         };
@@ -200,7 +200,7 @@ impl eframe::App for Studio {
         egui::Panel::top("top").show(ui, |ui| {
             let sh = self.shared.as_mut().unwrap();
             ui.horizontal(|ui| {
-                ui.heading("GSP Studio");
+                ui.heading("Sensorloom Studio");
                 ui.separator();
                 for (t, label) in [(Tab::NewRun, "New run"), (Tab::Runs, "Runs"), (Tab::Modules, "Modules")] {
                     if ui.selectable_label(self.tab == t, egui::RichText::new(label).size(15.0)).clicked() {
@@ -230,7 +230,7 @@ impl eframe::App for Studio {
                     let root = sh.root.display().to_string();
                     ui.label(egui::RichText::new(format!("GPU: {}", gpu.as_deref().unwrap_or("detecting…"))).weak()).on_hover_ui(move |ui| {
                         // read on hover only: the runner updates the learned headroom
-                        let m = gsp_core::machine::Machine::load();
+                        let m = loom_core::machine::Machine::load();
                         let (bram, bvram) = m.budget();
                         ui.label(egui::RichText::new("Machine profile").strong());
                         ui.label(format!("RAM {:.1} GB, swap {:.1} GB, OOM killer: {}", m.ram_mib as f64 / 1024.0, m.swap_mib as f64 / 1024.0, m.oom_killer));
@@ -256,8 +256,8 @@ impl eframe::App for Studio {
             let d = sh.doctor.lock().unwrap();
             if let Some(r) = &d.report {
                 self.setup_shown = true;
-                let fresh = gsp_core::runs::list(&sh.root).is_empty();
-                if fresh && !r.all_ok() && self.tab == Tab::NewRun && std::env::var("GSP_STUDIO_TAB").is_err() {
+                let fresh = loom_core::runs::list(&sh.root).is_empty();
+                if fresh && !r.all_ok() && self.tab == Tab::NewRun && std::env::var("LOOM_STUDIO_TAB").is_err() {
                     self.tab = Tab::Setup;
                 }
             }

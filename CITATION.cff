@@ -1,10 +1,10 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
-title: "3DvisionHUB: a modular 3D Gaussian Splatting pipeline"
+title: "Sensorloom: a modular 3D Gaussian Splatting pipeline"
 authors:
   - alias: inruth
 license: MIT
-repository-code: "https://github.com/inruth/3DvisionHUB"
+repository-code: "https://github.com/inruth/sensorloom"
 version: "0.5.0"
 date-released: "2026-12-18"
 keywords:

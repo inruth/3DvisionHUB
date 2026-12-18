@@ -1,6 +1,6 @@
 //! Checks against the real module tree of this repo (app/ lives inside it).
-use gsp_core::plan::{plan_with_gpu, Request};
-use gsp_core::Modules;
+use loom_core::plan::{plan_with_gpu, Request};
+use loom_core::Modules;
 use std::path::PathBuf;
 
 fn root() -> PathBuf {
@@ -9,7 +9,7 @@ fn root() -> PathBuf {
 
 /// A placeholder video file (input kinds are checked at plan time).
 fn video() -> String {
-    let p = std::env::temp_dir().join("gsp_core_test_x.mp4");
+    let p = std::env::temp_dir().join("loom_core_test_x.mp4");
     std::fs::write(&p, b"").unwrap();
     p.to_string_lossy().into_owned()
 }
@@ -42,9 +42,9 @@ fn auto_profile_and_precedence() {
     .unwrap();
     assert_eq!(p.ctx.profile.id, "profiles.rtx4060");
     let train = p.nodes.iter().find(|n| n.id == "train").unwrap().job.as_ref().unwrap();
-    assert_eq!(train.env["GSP_P_ITERATIONS"], "7000"); // --set
-    assert_eq!(train.env["GSP_P_DATA_DEVICE"], "cpu"); // rtx4060 override
-    assert_eq!(train.env["GSP_P_MAX_WIDTH"], "960");
+    assert_eq!(train.env["LOOM_P_ITERATIONS"], "7000"); // --set
+    assert_eq!(train.env["LOOM_P_DATA_DEVICE"], "cpu"); // rtx4060 override
+    assert_eq!(train.env["LOOM_P_MAX_WIDTH"], "960");
     assert!(train.env["PYTHONPATH"].ends_with("lib") || train.env["PYTHONPATH"].contains("/lib:"));
 }
 
@@ -54,7 +54,7 @@ fn optional_nodes_rewire_inputs() {
     let gpu = || "RTX 4090".to_string();
     let off = plan_with_gpu(&mods, &req("video_to_splat.toml", &[("trainers", "3dgut")], &[], &[]), &gpu).unwrap();
     let on = plan_with_gpu(&mods, &req("video_to_splat.toml", &[("trainers", "3dgut")], &[], &["split"]), &gpu).unwrap();
-    let ds = |p: &gsp_core::plan::Plan| p.nodes.iter().find(|n| n.id == "train").unwrap().job.as_ref().unwrap().inputs["dataset"].clone();
+    let ds = |p: &loom_core::plan::Plan| p.nodes.iter().find(|n| n.id == "train").unwrap().job.as_ref().unwrap().inputs["dataset"].clone();
     assert!(ds(&off).ends_with("sfm/dataset"));
     assert!(ds(&on).ends_with("split/train"));
 }
@@ -71,7 +71,7 @@ fn config_errors() {
 
 #[test]
 fn input_kinds() {
-    use gsp_core::kinds::check;
+    use loom_core::kinds::check;
     let r = root();
     let mp4 = video();
     assert!(check("video", &mp4).is_none());
@@ -81,7 +81,7 @@ fn input_kinds() {
     assert!(check("video", r.to_str().unwrap()).is_some());
     assert_eq!(check("video", "/nonexistent/x.mp4").as_deref(), Some("not found"));
     assert!(check("json", r.join("pipelines").to_str().unwrap()).is_some());
-    let d = std::env::temp_dir().join("gsp_core_test_tum.txt");
+    let d = std::env::temp_dir().join("loom_core_test_tum.txt");
     std::fs::write(&d, "# t x y z qx qy qz qw\n0.0 1 2 3 0 0 0 1\n").unwrap();
     assert!(check("tum_trajectory", d.to_str().unwrap()).is_none());
     let e = plan_with_gpu(
@@ -96,7 +96,7 @@ fn input_kinds() {
 #[test]
 fn local_overlay() {
     // local/modules and local/pipelines are read after the repo's; a module id defined twice is an error
-    let t = std::env::temp_dir().join(format!("gsp_core_test_overlay_{}", std::process::id()));
+    let t = std::env::temp_dir().join(format!("loom_core_test_overlay_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&t);
     let src = root().join("modules/eval/masked_metrics/module.toml");
     let put = |dir: &str, id: &str| {
@@ -114,9 +114,9 @@ fn local_overlay() {
     let m = Modules::load(&t).unwrap();
     assert_eq!(m.map.keys().map(String::as_str).collect::<Vec<_>>(), ["eval.masked_metrics", "eval.mine"]);
     assert_eq!(m.map["eval.mine"].dir, t.join("local/modules/eval/mine"));
-    assert_eq!(gsp_core::manifest::Pipeline::list(&t), [t.join("local/pipelines/rig.toml")]);
-    assert_eq!(gsp_core::manifest::list_presets(&t), ["cam"]);
-    assert!(gsp_core::manifest::load_preset(&t, "cam").is_ok());
+    assert_eq!(loom_core::manifest::Pipeline::list(&t), [t.join("local/pipelines/rig.toml")]);
+    assert_eq!(loom_core::manifest::list_presets(&t), ["cam"]);
+    assert!(loom_core::manifest::load_preset(&t, "cam").is_ok());
     put("local/modules/eval/masked_metrics", "eval.masked_metrics");
     assert!(Modules::load(&t).unwrap_err().0.contains("already defined"));
     std::fs::remove_dir_all(&t).unwrap();
@@ -124,7 +124,7 @@ fn local_overlay() {
 
 #[test]
 fn doctor_reports_missing_pieces() {
-    let t = std::env::temp_dir().join(format!("gsp_core_test_doctor_{}", std::process::id()));
+    let t = std::env::temp_dir().join(format!("loom_core_test_doctor_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&t);
     let r = root();
     for m in ["platform/cuda13", "profiles/rtx4060"] {
@@ -148,8 +148,8 @@ category = "eval"
 select = "many"
 
 [check]
-tools   = ["sh", "gsp-no-such-tool"]
-imports = { system = ["json", "gsp_no_such_module"], gs = ["json"] }
+tools   = ["sh", "loom-no-such-tool"]
+imports = { system = ["json", "loom_no_such_module"], gs = ["json"] }
 hint    = "install it"
 
 [entries.main]
@@ -164,26 +164,26 @@ runtime = "system"
     std::fs::write(t.join("config/local.toml"), "[runtimes.gs]\npython = \"/nonexistent/python\"\n").unwrap();
     let mods = Modules::load(&t).unwrap();
 
-    let rep = gsp_core::doctor::check_with_gpu(&mods, "cuda13", "auto", &|| "NVIDIA GeForce RTX 3060".into()).unwrap();
+    let rep = loom_core::doctor::check_with_gpu(&mods, "cuda13", "auto", &|| "NVIDIA GeForce RTX 3060".into()).unwrap();
     assert_eq!(rep.profile, None);
     assert!(rep.profile_error.as_deref().unwrap().contains("RTX 3060"));
     assert!(rep.modules["platform.cuda13"].ok && rep.modules["profiles.rtx4060"].ok);
     let p = &rep.modules["eval.probe"];
     assert!(!p.ok && p.hint == "install it");
-    assert_eq!(p.missing[0], "tool gsp-no-such-tool");
-    assert!(p.missing.iter().any(|m| m.starts_with("system: gsp_no_such_module (ModuleNotFoundError")), "{:?}", p.missing);
+    assert_eq!(p.missing[0], "tool loom-no-such-tool");
+    assert!(p.missing.iter().any(|m| m.starts_with("system: loom_no_such_module (ModuleNotFoundError")), "{:?}", p.missing);
     assert!(p.missing.iter().any(|m| m == "gs runtime: /nonexistent/python not found"), "{:?}", p.missing);
     assert_eq!(p.missing.len(), 3, "{:?}", p.missing);
     assert!(!rep.all_ok() && rep.text().contains("2 of 3 modules ready."));
 
-    let rep = gsp_core::doctor::check_with_gpu(&mods, "cuda13", "auto", &|| "NVIDIA GeForce RTX 4060 Laptop GPU".into()).unwrap();
+    let rep = loom_core::doctor::check_with_gpu(&mods, "cuda13", "auto", &|| "NVIDIA GeForce RTX 4060 Laptop GPU".into()).unwrap();
     assert_eq!(rep.profile.as_deref(), Some("profiles.rtx4060"));
     std::fs::remove_dir_all(&t).unwrap();
 }
 
 #[test]
 fn profile_by_name_then_vram() {
-    use gsp_core::context::pick_profile;
+    use loom_core::context::pick_profile;
     let mods = Modules::load(&root()).unwrap();
     let pick = |line: &str| pick_profile(&mods, "auto", &|| line.to_string()).map(|(m, how)| (m.id.clone(), how)).map_err(|e| e.0);
     let ok = |line: &str, id: &str, how: &str| assert_eq!(pick(line), Ok((format!("profiles.{id}"), how)), "{line}");
@@ -201,10 +201,10 @@ fn profile_by_name_then_vram() {
     assert_eq!(pick_profile(&mods, "vram12", &|| unreachable!()).unwrap().1, "chosen");
 
     // TORCH_CUDA_ARCH_LIST comes from the GPU unless the environment already sets it
-    let ctx = gsp_core::Context::with_gpu(&mods, "cuda13", "auto", &|| "NVIDIA GeForce RTX 3060, 12288, 8.6".into()).unwrap();
+    let ctx = loom_core::Context::with_gpu(&mods, "cuda13", "auto", &|| "NVIDIA GeForce RTX 3060, 12288, 8.6".into()).unwrap();
     assert_eq!(ctx.auto_note.as_deref(), Some("GPU \"NVIDIA GeForce RTX 3060\" (12288 MiB) -> profiles.vram12 (by VRAM)"));
     if std::env::var_os("TORCH_CUDA_ARCH_LIST").is_none() {
         assert_eq!(ctx.env.get("TORCH_CUDA_ARCH_LIST").map(String::as_str), Some("8.6"));
     }
-    assert_eq!(gsp_core::util::GpuInfo::parse("A, B GPU, 8188, 8.9").name, "A, B GPU");
+    assert_eq!(loom_core::util::GpuInfo::parse("A, B GPU, 8188, 8.9").name, "A, B GPU");
 }

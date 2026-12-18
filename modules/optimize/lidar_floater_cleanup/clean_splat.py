@@ -16,33 +16,33 @@ LiDAR misses glass, black and very thin objects; anything the LiDAR did not see 
 import json
 import os
 import sys
-import gsp
+import loom
 import numpy as np
 from plyfile import PlyData, PlyElement
 from scipy.ndimage import grey_erosion
 
 E = os.environ
-sys.path.insert(0, os.path.join(E['GSP_ROOT'], 'lib'))
+sys.path.insert(0, os.path.join(E['LOOM_ROOT'], 'lib'))
 from colmap_io import read_model, read_ply_points, pinhole, world_to_cam
 
-P = lambda k: E[f'GSP_P_{k.upper()}']
+P = lambda k: E[f'LOOM_P_{k.upper()}']
 PRESETS = {'strong': (0.5, 0.0), 'gentle': (0.7, 0.7)}
 ff, kb = PRESETS[P('preset')]
 ff = ff if float(P('front_frac')) < 0 else float(P('front_frac'))
 kb = kb if float(P('keep_bright')) < 0 else float(P('keep_bright'))
 margin, rel, every = float(P('margin_cm')) / 100, float(P('rel')), int(P('every'))
 
-cams, imgs, _ = read_model(os.path.join(E['GSP_IN_CAMERAS'], 'sparse/0'))
+cams, imgs, _ = read_model(os.path.join(E['LOOM_IN_CAMERAS'], 'sparse/0'))
 imgs = imgs[::every]
-Pm = read_ply_points(E['GSP_IN_MAP'])[0].astype(np.float32)
-ply = PlyData.read(E['GSP_IN_SPLAT'])
+Pm = read_ply_points(E['LOOM_IN_MAP'])[0].astype(np.float32)
+ply = PlyData.read(E['LOOM_IN_SPLAT'])
 v = ply['vertex'].data
 G = np.stack([v['x'], v['y'], v['z']], 1).astype(np.float32)
 op = 1 / (1 + np.exp(-v['opacity'].astype(np.float64)))
 
 seen = np.zeros(len(G), np.int32)
 front = np.zeros(len(G), np.int32)
-for im in gsp.track(imgs, label='cameras'):
+for im in loom.track(imgs, label='cameras'):
     c = cams[im['camera_id']]
     s = int(P('res')) / c['width']
     fx, fy, cx, cy = (x * s for x in pinhole(c))
@@ -75,7 +75,7 @@ rm = (seen >= int(P('min_views'))) & (frac >= ff) & (op < float(P('max_opacity')
 if kb > 0:
     rgb = np.clip(np.stack([v['f_dc_0'], v['f_dc_1'], v['f_dc_2']], 1) * 0.28209479 + 0.5, 0, 1)
     rm &= rgb @ np.array([0.299, 0.587, 0.114]) < kb
-out = E['GSP_OUT']
+out = E['LOOM_OUT']
 PlyData([PlyElement.describe(v[~rm], 'vertex')], text=False).write(os.path.join(out, 'splat.ply'))
 stats = {
     'in': int(len(v)),
@@ -85,5 +85,5 @@ stats = {
     'rule': {'margin_m': margin, 'rel': rel, 'front_frac': ff, 'keep_bright': kb, 'min_views': int(P('min_views')), 'max_opacity': float(P('max_opacity'))},
 }
 json.dump(stats, open(os.path.join(out, 'stats.json'), 'w'), indent=1)
-gsp.metric('removed_frac', round(stats['removed_frac'], 4))
+loom.metric('removed_frac', round(stats['removed_frac'], 4))
 print(f'removed {rm.sum():,} of {len(v):,} ({rm.mean():.1%}) using {len(imgs)} cameras')

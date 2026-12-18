@@ -13,7 +13,7 @@ body:
     id: command
     attributes:
       label: Command or app steps
-      description: The bin/gsp / gsp-cli command, or what you picked in GSP Studio.
+      description: The bin/loom / loom-cli command, or what you picked in Sensorloom Studio.
       render: shell
   - type: textarea
     id: log
@@ -24,7 +24,7 @@ body:
   - type: textarea
     id: doctor
     attributes:
-      label: Output of `bin/gsp doctor`
+      label: Output of `bin/loom doctor`
       render: text
     validations:
       required: true

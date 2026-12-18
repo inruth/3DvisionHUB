@@ -2,7 +2,7 @@
 # 22.04 with app/release.sh and publishes it as a GitHub Release with its .sha256. Then only the
 # newest KEEP_RELEASES app releases (vX.Y.Z) are kept; older ones are deleted, their git tags stay.
 # Other releases (sample-*, used by scripts/get-sample.sh) are never touched.
-#   git tag -a v0.5.0 -m "GSP Studio 0.5.0" && git push origin v0.5.0
+#   git tag -a v0.5.0 -m "Sensorloom Studio 0.5.0" && git push origin v0.5.0
 name: Release
 
 on:
@@ -71,14 +71,14 @@ jobs:
           \`\`\`bash
           tar xzf $f && cd ${f%.tar.gz}
           ./setup.sh          # Python environments (NVIDIA GPU, CUDA 13 toolkit, uv)
-          bin/gsp-studio      # the app; its Setup tab shows anything still missing
+          bin/loom-studio      # the app; its Setup tab shows anything still missing
           \`\`\`
 
           Linux x86_64, glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+). Check the
           download with \`sha256sum -c $f.sha256\`.
           EOF
           gh release create "$GITHUB_REF_NAME" "$f" "$f.sha256" \
-            --repo "$GITHUB_REPOSITORY" --title "GSP Studio ${GITHUB_REF_NAME#v}" --notes-file notes.md
+            --repo "$GITHUB_REPOSITORY" --title "Sensorloom Studio ${GITHUB_REF_NAME#v}" --notes-file notes.md
 
       - name: Remove old releases
         env:

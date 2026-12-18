@@ -1,9 +1,9 @@
-//! "Setup": what this machine has of what each module needs (gsp_core::doctor, same as
-//! `gsp-cli doctor`), with the fix for whatever is missing.
+//! "Setup": what this machine has of what each module needs (loom_core::doctor, same as
+//! `loom-cli doctor`), with the fix for whatever is missing.
 use crate::style::{GRAY, GREEN, ORANGE, RED};
 use crate::Shared;
 use eframe::egui::{self, RichText};
-use gsp_core::doctor::Report;
+use loom_core::doctor::Report;
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -28,7 +28,7 @@ pub fn start(sh: &Shared) {
     let mods = sh.mods.clone();
     let platform = mods.map.keys().find(|k| k.starts_with("platform.")).cloned().unwrap_or_else(|| "cuda13".into());
     std::thread::spawn(move || {
-        let r = gsp_core::doctor::check(&mods, &platform, "auto");
+        let r = loom_core::doctor::check(&mods, &platform, "auto");
         let mut s = d.lock().unwrap();
         s.running = false;
         match r {

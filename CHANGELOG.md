@@ -1,14 +1,28 @@
 # Changelog
 
 Notable changes per release. Versions follow `app/Cargo.toml`; downloads are on the
-[Releases](https://github.com/inruth/3DvisionHUB/releases) page.
+[Releases](https://github.com/inruth/sensorloom/releases) page.
 
 ## Unreleased
 
-- One runner: `bin/gsp` now runs `gsp-cli` (Rust) instead of its own Python copy of the runner;
-  same commands and flags (`bin/gsp help` lists them). In a git checkout it builds or rebuilds
-  `gsp-cli` when needed; `setup.sh` builds it once and installs Rust with rustup if it is missing.
-  Release bundles are unchanged (`bin/gsp-cli` prebuilt).
+- **New name: Sensorloom** (was 3DvisionHUB / GSP Studio). Everything is renamed, including the
+  module protocol, so modules written for an earlier version need the same renames:
+
+  | Before | Now |
+  |---|---|
+  | `bin/gsp` | `bin/loom` |
+  | `gsp-cli`, `gsp-studio`, `gsp-core` | `loom-cli`, `loom-studio`, `loom-core` |
+  | `GSP_*` environment variables | `LOOM_*` |
+  | `@gsp stage / progress / metric / set / need` lines | `@loom ...` |
+  | `lib/gsp.py`, `lib/gsp.sh`, `lib/gsp_*.py` | `lib/loom.py`, `lib/loom.sh`, `lib/loom_*.py` |
+  | `~/.config/gsp/machine.toml` | `~/.config/sensorloom/machine.toml` (copied over on first run) |
+  | release `gsp-studio-<version>-linux-x86_64.tar.gz` | `sensorloom-<version>-linux-x86_64.tar.gz` |
+
+  `app/desktop/install.sh` removes the old GSP Studio launcher.
+- One runner: `bin/loom` now runs `loom-cli` (Rust) instead of its own Python copy of the runner;
+  same commands and flags (`bin/loom help` lists them). In a git checkout it builds or rebuilds
+  `loom-cli` when needed; `setup.sh` builds it once and installs Rust with rustup if it is missing.
+  Release bundles are unchanged (`bin/loom-cli` prebuilt).
 - Python tests in `tests/` (no GPU needed): COLMAP model I/O, hold-out split, fit helpers, failure
   classification, runner progress lines.
 - Code style: Rust formatted with `cargo fmt` (`app/rustfmt.toml`), Python linted and formatted
@@ -23,7 +37,7 @@ Notable changes per release. Versions follow `app/Cargo.toml`; downloads are on 
   runs on the GPU; about 1.7x faster (208 views: 78 s -> 45 s), same scores.
 - Releases: only the 3 newest app releases are kept; publishing a new one deletes older
   releases (their git tags stay). The sample dataset release is not affected.
-- GSP Studio: the Runs tab refreshes every 5 s when nothing is running (every 0.5 s while a run
+- Sensorloom Studio: the Runs tab refreshes every 5 s when nothing is running (every 0.5 s while a run
   is), re-reads a log only when it changed, and looks up the run's splats only on refresh.
 
 ## 0.4.0 (2026-12-16)
@@ -40,16 +54,16 @@ Notable changes per release. Versions follow `app/Cargo.toml`; downloads are on 
 
 ## 0.3.0 (2026-12-15)
 
-- GSP Studio: *Choose file* / *Choose folder* for inputs, using the desktop's own dialog.
-- GSP Studio: per-step settings fold into *Advanced*, so a first run fits on one screen.
-- GSP Studio: *Open in SuperSplat*, *Show file* and *copy path* for every splat a run made.
+- Sensorloom Studio: *Choose file* / *Choose folder* for inputs, using the desktop's own dialog.
+- Sensorloom Studio: per-step settings fold into *Advanced*, so a first run fits on one screen.
+- Sensorloom Studio: *Open in SuperSplat*, *Show file* and *copy path* for every splat a run made.
 - README quick start.
 
 ## 0.2.0 (2026-12-15)
 
-- First public release: the whole repository plus prebuilt `gsp-studio` and `gsp-cli`, built on
+- First public release: the whole repository plus prebuilt `loom-studio` and `loom-cli`, built on
   Ubuntu 22.04 (glibc 2.35 or newer).
 - GPU profiles for 8, 12, 16 and 24 GB cards, picked automatically from the card's memory;
   `TORCH_CUDA_ARCH_LIST` from the card.
-- `setup.sh`, `bin/gsp doctor` and GSP Studio's Setup tab check what is installed.
+- `setup.sh`, `bin/loom doctor` and Sensorloom Studio's Setup tab check what is installed.
 - CI builds and tests every push and checks that both runners plan the same runs.

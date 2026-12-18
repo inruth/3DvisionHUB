@@ -1,7 +1,7 @@
 # Drone video: smooth, slow motion, so fewer frames per second are enough.
 # Orbits revisit the same view, so exhaustive matching helps close the loop.
 
-[menu]                   # a Setup under From "Video file" in GSP Studio
+[menu]                   # a Setup under From "Video file" in Sensorloom Studio
 from     = "Video file"
 setup    = "Drone video"
 pipeline = "video_to_splat"

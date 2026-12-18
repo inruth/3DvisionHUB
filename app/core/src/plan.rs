@@ -1,5 +1,5 @@
 //! Planning a pipeline run (every node resolved before anything starts) and running it with a
-//! `run.json` record (`gsp pipeline`).
+//! `run.json` record (`loom pipeline`).
 use crate::context::Context;
 use crate::exec::{execute, prepare_entry, Job, Stopped};
 use crate::manifest::{Modules, Pipeline};
@@ -12,7 +12,7 @@ use sha2::Digest;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-/// What the user asked for; the same fields as the `gsp pipeline` flags.
+/// What the user asked for; the same fields as the `loom pipeline` flags.
 #[derive(Debug, Clone, Default)]
 pub struct Request {
     pub pipeline: PathBuf,
@@ -201,7 +201,7 @@ pub fn plan_with_gpu(mods: &Modules, req: &Request, gpu: &dyn Fn() -> String) ->
             }
         }
         let mut job = prepare_entry(&ctx, root, m, &n.entry, &inputs, &out_dir, params::values(&resolved), Some(&n.id))?;
-        job.env.insert("GSP_PINNED".into(), params::pinned(&resolved));
+        job.env.insert("LOOM_PINNED".into(), params::pinned(&resolved));
         pn.job = Some(job);
         pn.resolved = Some(resolved);
         nodes.push(pn);
@@ -229,7 +229,7 @@ fn git_info(root: &Path) -> J {
 
 pub fn print_job(job: &Job) {
     println!("\n=== {}:{} -> {}", job.mid, job.name, job.out.display());
-    let mut keys: Vec<&String> = job.env.keys().filter(|k| k.starts_with("GSP_IN_") || k.starts_with("GSP_P_")).collect();
+    let mut keys: Vec<&String> = job.env.keys().filter(|k| k.starts_with("LOOM_IN_") || k.starts_with("LOOM_P_")).collect();
     keys.sort();
     for k in keys {
         println!("    {k}={}", job.env[k]);
@@ -297,7 +297,7 @@ pub fn run(plan: &Plan, root: &Path, cancel: &AtomicBool, echo: bool, command: V
             }
         }),
         ("pid", json!(std::process::id())),
-        ("runner", json!(format!("gsp-cli {}", env!("CARGO_PKG_VERSION")))),
+        ("runner", json!(format!("loom-cli {}", env!("CARGO_PKG_VERSION")))),
         ("command", json!(command)),
         ("pipeline", json!({"path": ppath.to_string_lossy(), "sha256": hex(&sha2::Sha256::digest(&ptext)), "copy": "pipeline.toml"})),
         ("git", git_info(root)),

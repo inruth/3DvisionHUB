@@ -8,7 +8,7 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
-gsp-core   = { path = "core" }
+loom-core   = { path = "core" }
 anyhow     = "1"
 chrono     = { version = "0.4", default-features = false, features = ["clock", "std"] }
 indexmap   = { version = "2", features = ["serde"] }

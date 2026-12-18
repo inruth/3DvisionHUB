@@ -116,10 +116,10 @@ pub fn gpu_name() -> String {
     GpuInfo::parse(&gpu_query()).name
 }
 
-/// `<name>, <memory MiB>, <compute cap>` of the first GPU (`GSP_GPU` overrides), "" if none.
+/// `<name>, <memory MiB>, <compute cap>` of the first GPU (`LOOM_GPU` overrides), "" if none.
 /// Queried once per process.
 pub fn gpu_query() -> String {
-    if let Ok(g) = std::env::var("GSP_GPU") {
+    if let Ok(g) = std::env::var("LOOM_GPU") {
         return g;
     }
     static Q: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -176,9 +176,9 @@ pub fn strip_ansi(s: &str) -> String {
     re.replace_all(s, "").into_owned()
 }
 
-/// Find the repo root: `GSP_ROOT`, else the first ancestor of `start` with `modules/` and `pipelines/`.
+/// Find the repo root: `LOOM_ROOT`, else the first ancestor of `start` with `modules/` and `pipelines/`.
 pub fn find_root(start: &Path) -> Option<PathBuf> {
-    if let Some(r) = std::env::var_os("GSP_ROOT") {
+    if let Some(r) = std::env::var_os("LOOM_ROOT") {
         return Some(PathBuf::from(r));
     }
     start.ancestors().find(|d| d.join("modules").is_dir() && d.join("pipelines").is_dir()).map(Path::to_path_buf)

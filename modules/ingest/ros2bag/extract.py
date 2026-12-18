@@ -11,12 +11,12 @@ import numpy as np
 import cv2
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gsp
+import loom
 from baglib import IMAGE_TYPES, inventory, messages, stamp
 
 E = os.environ
-P = lambda k: E[f'GSP_P_{k.upper()}']
-BAG, OUT = E['GSP_IN_BAG'], E['GSP_OUT']
+P = lambda k: E[f'LOOM_P_{k.upper()}']
+BAG, OUT = E['LOOM_IN_BAG'], E['LOOM_OUT']
 inv = inventory(BAG)
 json.dump(inv, open(os.path.join(OUT, 'bag_manifest.json'), 'w'), indent=1)
 
@@ -126,7 +126,7 @@ def write(t, img):
 
 
 for k_msg, (_, msg, tb) in enumerate(messages(BAG, [topic])):
-    gsp.progress(k_msg, cam['count'], 'messages')
+    loom.progress(k_msg, cam['count'], 'messages')
     ts = stamp(msg) if P('time_source') == 'header' else tb
     ts = tb if ts is None else ts
     for img in dec(msg):

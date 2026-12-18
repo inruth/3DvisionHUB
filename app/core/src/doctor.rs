@@ -1,5 +1,5 @@
 //! `doctor`: what every module declares in `[check]` (tools on PATH, Python imports per runtime),
-//! checked on this machine (`bin/gsp doctor`)
+//! checked on this machine (`bin/loom doctor`)
 //! (docs/MODULES.md, "Checking a machine").
 use crate::context::Context;
 use crate::manifest::Modules;
@@ -19,9 +19,9 @@ for n in sys.argv[1:]:
         r[n] = None if n != 'torch' or m.cuda.is_available() else 'installed, but sees no CUDA GPU'
     except BaseException as e:
         r[n] = (type(e).__name__ + ': ' + str(e))[:200]
-print('@@gsp-doctor ' + json.dumps(r))
+print('@@loom-doctor ' + json.dumps(r))
 ";
-const MARK: &str = "@@gsp-doctor ";
+const MARK: &str = "@@loom-doctor ";
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct RuntimeCheck {
@@ -57,7 +57,7 @@ impl Report {
         self.profile_error.is_none() && self.modules.values().all(|m| m.ok)
     }
 
-    /// The text `gsp doctor` prints.
+    /// The text `loom doctor` prints.
     pub fn text(&self) -> String {
         let mut gpu = self.gpu.clone().unwrap_or_else(|| "none".into());
         if let Some(v) = self.vram_mib {

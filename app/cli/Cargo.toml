@@ -1,15 +1,15 @@
 [package]
-name = "gsp-cli"
-description = "Headless runner, same commands and files as bin/gsp; the GUI starts runs through it"
+name = "loom-cli"
+description = "Headless runner, same commands and files as bin/loom; the GUI starts runs through it"
 version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "gsp-cli"
+name = "loom-cli"
 path = "src/main.rs"
 
 [dependencies]
-gsp-core.workspace = true
+loom-core.workspace = true
 anyhow.workspace = true
 libc.workspace = true
 indexmap.workspace = true

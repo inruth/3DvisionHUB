@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Questions and ideas
-    url: https://github.com/inruth/3DvisionHUB/discussions
+    url: https://github.com/inruth/sensorloom/discussions
     about: How do I..., which settings for..., general ideas
   - name: Security problem
-    url: https://github.com/inruth/3DvisionHUB/security/advisories/new
+    url: https://github.com/inruth/sensorloom/security/advisories/new
     about: Report privately, not as a public issue

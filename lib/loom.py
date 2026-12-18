@@ -1,11 +1,11 @@
 """Helpers for entry scripts to report to the runner (docs/MODULES.md, "Reporting to the runner").
 
-    import gsp
-    gsp.stage('matching')
-    for img in gsp.track(images, label='images'): ...
-    gsp.metric('psnr', 27.4)
+    import loom
+    loom.stage('matching')
+    for img in loom.track(images, label='images'): ...
+    loom.metric('psnr', 27.4)
 
-They only print `@gsp ...` lines on stdout, so any language can do the same.
+They only print `@loom ...` lines on stdout, so any language can do the same.
 """
 
 import time
@@ -14,7 +14,7 @@ _last = 0.0
 
 
 def stage(label):
-    print(f'@gsp stage {label}', flush=True)
+    print(f'@loom stage {label}', flush=True)
 
 
 def progress(done, total, label='', every=1.0):
@@ -24,11 +24,11 @@ def progress(done, total, label='', every=1.0):
     if done < total and now - _last < every:
         return
     _last = now
-    print(f'@gsp progress {done} {total}' + (f' {label}' if label else ''), flush=True)
+    print(f'@loom progress {done} {total}' + (f' {label}' if label else ''), flush=True)
 
 
 def metric(key, value):
-    print(f'@gsp metric {key} {value}', flush=True)
+    print(f'@loom metric {key} {value}', flush=True)
 
 
 def track(iterable, total=None, label=''):

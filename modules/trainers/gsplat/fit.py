@@ -10,15 +10,15 @@ import glob
 import os
 import re
 import sys
-import gsp_fit as F
+import loom_fit as F
 
 BASE_RAM = 3100  # measured: 7979 MiB peak for 1400 x 960 px (2026-12-09)
 BASE_VRAM = 900
 BYTES_PER_GAUSSIAN = 1000  # params 59 floats + grads + 2 Adam moments, + strategy state
 MIN_CAP = 200_000
 
-n, W, H = F.dataset_images(F.E['GSP_IN_DATASET'])
-init = F.ply_points(F.E.get('GSP_IN_INIT', '')) or 100_000
+n, W, H = F.dataset_images(F.E['LOOM_IN_DATASET'])
+init = F.ply_points(F.E.get('LOOM_IN_INIT', '')) or 100_000
 mw, dev, strat = F.param('max_width', int), F.param('data_device'), F.param('strategy')
 cap, until = F.param('cap_max', int), F.param('densify_until_iter', int)
 bram, bvram = F.budget()
@@ -41,7 +41,7 @@ elif reason == 'vram':
         cap = max(MIN_CAP, int(cap * 0.7) // 10000 * 10000)
     else:
         until = max(3000, int(until * 0.75) // 100 * 100)
-    ck = sorted(glob.glob(os.path.join(F.E['GSP_OUT'], 'model', 'ckpt_*.pt')), key=lambda p: int(re.findall(r'\d+', os.path.basename(p))[0]))
+    ck = sorted(glob.glob(os.path.join(F.E['LOOM_OUT'], 'model', 'ckpt_*.pt')), key=lambda p: int(re.findall(r'\d+', os.path.basename(p))[0]))
     if ck:
         F.set_param('start_checkpoint', ck[-1])
 

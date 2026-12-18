@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Starts Sensorloom Studio with the same environment as a terminal (PATH, conda/venv, CUDA from
+# ~/.bashrc), so runs started from the app menu find colmap, ffmpeg, python, nvidia-smi.
+# Works in two layouts:
+#   release: <release>/app/desktop/loom-studio-launch, binaries in <release>/bin
+#   repo:    app/desktop/loom-studio-launch, binaries in app/target/release (cargo build --release)
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+if [ -x "$root/bin/loom-studio" ]; then
+  bin="$root/bin/loom-studio"; cli="$root/bin/loom-cli"
+else
+  bin="$root/app/target/release/loom-studio"; cli="$root/app/target/release/loom-cli"
+fi
+if [ ! -x "$bin" ] || [ ! -x "$cli" ]; then
+  notify-send "Sensorloom Studio" "Not built yet: cd $root/app && cargo build --release" 2>/dev/null
+  exit 1
+fi
+cd "$root"
+export LOOM_ROOT="$root"
+exec bash -ic 'exec "$0"' "$bin"

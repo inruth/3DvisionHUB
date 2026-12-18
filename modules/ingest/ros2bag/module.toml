@@ -5,7 +5,7 @@ category    = "ingest"
 select      = "one"
 description = "Any rosbag2 (mcap / sqlite3): inventory of sensors, frames from one camera topic, IMU to CSV. No rig-specific logic."
 
-[check]                  # what `gsp doctor` and GSP Studio's Setup screen verify
+[check]                  # what `loom doctor` and Sensorloom Studio's Setup screen verify
 imports = { ros = ["rosbag2_py", "rclpy", "rosidl_runtime_py", "av", "yaml", "numpy"] }
 hint    = "ROS 2 (sourced by the ros runtime, config/runtimes.toml) and a venv with av, opencv, scipy, pyyaml: ./setup.sh --ros."
 

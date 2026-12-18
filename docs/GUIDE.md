@@ -6,10 +6,10 @@ first run see the README's quick start; for writing modules see `MODULES.md`.
 ## Layout
 
 ```
-3dgs-pipeline/
-├── setup.sh                   builds the runner, creates the Python environments, runs bin/gsp doctor
-├── bin/gsp                    the runner (list / show / run / pipeline / status / doctor): runs gsp-cli
-├── app/                       GSP Studio (Rust desktop app), gsp-cli and gsp-core (the runner)
+sensorloom/
+├── setup.sh                   builds the runner, creates the Python environments, runs bin/loom doctor
+├── bin/loom                    the runner (list / show / run / pipeline / status / doctor): runs loom-cli
+├── app/                       Sensorloom Studio (Rust desktop app), loom-cli and loom-core (the runner)
 ├── config/
 │   ├── runtimes.toml          Python runtimes that do not depend on CUDA (ros, system)
 │   └── local.example.toml     copy to local.toml for machine-specific paths (git-ignored)
@@ -70,20 +70,20 @@ own `prepare.py` / `render.py`.
 ## Usage
 
 ```bash
-bin/gsp doctor                                 # is this machine ready for each module?
-bin/gsp list                                   # modules by category
-bin/gsp show trainers.inria3dgs --profile rtx4060   # params after the profile is applied
-bin/gsp run platform.cuda13 --out data/out/check    # toolkit + venv sanity check
+bin/loom doctor                                 # is this machine ready for each module?
+bin/loom list                                   # modules by category
+bin/loom show trainers.inria3dgs --profile rtx4060   # params after the profile is applied
+bin/loom run platform.cuda13 --out data/out/check    # toolkit + venv sanity check
 
 # any video
-bin/gsp pipeline pipelines/video_to_splat.toml --input video=data/in/clip.mp4 --preset gopro-wide
+bin/loom pipeline pipelines/video_to_splat.toml --input video=data/in/clip.mp4 --preset gopro-wide
 
 # any ROS 2 bag (360 camera: cut into 4 pinhole views)
-bin/gsp pipeline pipelines/ros2bag_to_splat.toml --input bag=data/in/my_bag \
+bin/loom pipeline pipelines/ros2bag_to_splat.toml --input bag=data/in/my_bag \
     --set frames.equirect_views=4 --set sfm.camera_model=PINHOLE --select trainers=3dgut
 
 # your rig, with LiDAR depth supervision
-bin/gsp pipeline local/pipelines/myrig.toml --input bag=data/in/my_rig_bag --enable depth
+bin/loom pipeline local/pipelines/myrig.toml --input bag=data/in/my_rig_bag --enable depth
 ```
 
 Common flags: `--profile auto|rtx4060|vram12|vram16|rtx4090`, `--select <category>=<module>`,
@@ -91,16 +91,16 @@ Common flags: `--profile auto|rtx4060|vram12|vram16|rtx4090`, `--select <categor
 `--name <run>`, `--from <node>` (resume), `--dry-run` (print wiring and params only).
 
 Each run writes `data/out/<run>/run.json` (exact settings, git commit, node states) and each
-step `<node>/<entry>.status.json` (state, stage, progress, metrics). `bin/gsp status` shows the
+step `<node>/<entry>.status.json` (state, stage, progress, metrics). `bin/loom status` shows the
 newest run; Ctrl+C stops the running step cleanly. Details: `MODULES.md`, "Status, run
 record, stopping".
 
-## The app (GSP Studio)
+## The app (Sensorloom Studio)
 
-`app/` is the Rust desktop app (**GSP Studio**) and the runner (`gsp-core`, with `gsp-cli` as its
-command line, which `bin/gsp` runs). The GitHub Releases have it prebuilt: download the tarball, unpack, run
-`./setup.sh`, then `bin/gsp-studio`. From source: `cd app && cargo build --release &&
-./target/release/gsp-studio`. See `app/README.md`.
+`app/` is the Rust desktop app (**Sensorloom Studio**) and the runner (`loom-core`, with `loom-cli` as its
+command line, which `bin/loom` runs). The GitHub Releases have it prebuilt: download the tarball, unpack, run
+`./setup.sh`, then `bin/loom-studio`. From source: `cd app && cargo build --release &&
+./target/release/loom-studio`. See `app/README.md`.
 
 ## Sample results
 
@@ -121,7 +121,7 @@ camera); without it gsplat scores 22.0.
 To repeat (the app's *score* option is these three `--enable`s):
 
 ```bash
-bin/gsp pipeline pipelines/colmap_to_splat.toml --input dataset=data/in/sample-tree \
+bin/loom pipeline pipelines/colmap_to_splat.toml --input dataset=data/in/sample-tree \
   --select trainers=gsplat --enable split --enable render --enable eval --name sample_gsplat
 ```
 

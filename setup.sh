@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds the runner (gsp-cli; installs Rust with rustup if needed, unless this is a release bundle
-# with bin/gsp-cli), sets up the Python environments the modules run in, then checks the machine
-# (bin/gsp doctor).
+# Builds the runner (loom-cli; installs Rust with rustup if needed, unless this is a release bundle
+# with bin/loom-cli), sets up the Python environments the modules run in, then checks the machine
+# (bin/loom doctor).
 #
 #   ./setup.sh              gs venv: torch (CUDA 13), the Inria rasterizers from vendor/, gsplat,
 #                           pycolmap, opencv ... (enough for video -> splat with Inria 3DGS or gsplat)
@@ -59,12 +59,12 @@ fi
 [ "$cuda" = /usr/local/cuda-13.1 ] || local_lines+=("[env]" "CUDA_HOME = \"$cuda\"")
 command -v uv >/dev/null || fail "uv not found. Install it (https://docs.astral.sh/uv/), e.g.: curl -LsSf https://astral.sh/uv/install.sh | sh"
 for t in ffmpeg colmap; do
-  command -v $t >/dev/null || echo "note: $t not found on PATH (needed later: ffmpeg for videos, colmap for poses; see bin/gsp doctor)"
+  command -v $t >/dev/null || echo "note: $t not found on PATH (needed later: ffmpeg for videos, colmap for poses; see bin/loom doctor)"
 done
 
-# ---- the runner: bin/gsp runs gsp-cli (Rust); a release bundle ships it prebuilt
-if [ ! -x "$ROOT/bin/gsp-cli" ]; then
-  step "Building the runner (gsp-cli, Rust; a minute or two the first time)"
+# ---- the runner: bin/loom runs loom-cli (Rust); a release bundle ships it prebuilt
+if [ ! -x "$ROOT/bin/loom-cli" ]; then
+  step "Building the runner (loom-cli, Rust; a minute or two the first time)"
   export PATH="$HOME/.cargo/bin:$PATH"
   if ! command -v cargo >/dev/null; then
     command -v cc >/dev/null || fail "no C compiler (Rust needs one to link): sudo apt install build-essential"
@@ -72,7 +72,7 @@ if [ ! -x "$ROOT/bin/gsp-cli" ]; then
     echo "Rust not found: installing it for this user with rustup (into ~/.rustup and ~/.cargo; your shell profile is not changed)"
     curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
   fi
-  cargo build --release --locked -p gsp-cli --manifest-path "$ROOT/app/Cargo.toml"
+  cargo build --release --locked -p loom-cli --manifest-path "$ROOT/app/Cargo.toml"
 fi
 
 export CUDA_HOME="$cuda" PATH="$cuda/bin:$PATH" TORCH_CUDA_ARCH_LIST="$arch"
@@ -128,11 +128,11 @@ if [ ${#local_lines[@]} -gt 0 ]; then
   fi
 fi
 
-step "Checking every module (bin/gsp doctor)"
-"$ROOT/bin/gsp" doctor || true
+step "Checking every module (bin/loom doctor)"
+"$ROOT/bin/loom" doctor || true
 cat <<EOF
 
 Done. Steps marked MISSING above list what they still need.
-Start the app:   cd app && cargo build --release && ./target/release/gsp-studio
-or the runner:   bin/gsp pipeline pipelines/video_to_splat.toml --input video=<your video>
+Start the app:   cd app && cargo build --release && ./target/release/loom-studio
+or the runner:   bin/loom pipeline pipelines/video_to_splat.toml --input video=<your video>
 EOF

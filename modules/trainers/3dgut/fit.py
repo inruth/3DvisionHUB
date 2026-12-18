@@ -6,15 +6,15 @@ step after an out-of-memory retry (RAM or VRAM; 3DGRUT has no densify knobs expo
 """
 
 import sys
-import gsp_fit as F
+import loom_fit as F
 
 BASE_RAM = 3000  # MiB: python, torch, CUDA context, slang JIT
 BASE_VRAM = 1200
 GROWTH = 3.0
 BYTES_PER_GAUSSIAN = 1100
 
-n, W, H = F.dataset_images(F.E['GSP_IN_DATASET'])
-init = F.ply_points(F.E.get('GSP_IN_INIT', '')) or 100_000
+n, W, H = F.dataset_images(F.E['LOOM_IN_DATASET'])
+init = F.ply_points(F.E.get('LOOM_IN_INIT', '')) or 100_000
 mw = F.param('max_width', int)
 bram, bvram = F.budget()
 attempt, reason = F.attempt()

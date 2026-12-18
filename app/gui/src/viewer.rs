@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn serves_only_the_chosen_file_with_cors() {
-        let dir = std::env::temp_dir().join(format!("gsp-viewer-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("loom-viewer-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("splat.ply");
         std::fs::write(&f, b"ply\nformat binary_little_endian 1.0\nend_header\n").unwrap();

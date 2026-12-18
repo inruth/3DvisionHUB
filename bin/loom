@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# bin/loom: the pipeline runner. Runs loom-cli (Rust, app/cli) with the same arguments:
+#   - release bundle: the prebuilt bin/loom-cli next to this script;
+#   - git checkout: app/target/release/loom-cli, built (or rebuilt after a pull) first when cargo
+#     is available. ./setup.sh installs Rust and builds it once.
+#
+#   bin/loom list | show | run | pipeline | status | doctor     (bin/loom help: all flags)
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+
+[ -x "$ROOT/bin/loom-cli" ] && exec "$ROOT/bin/loom-cli" "$@"
+
+CLI="$ROOT/app/target/release/loom-cli"
+CARGO="$(command -v cargo || true)"
+[ -z "$CARGO" ] && [ -x "$HOME/.cargo/bin/cargo" ] && CARGO="$HOME/.cargo/bin/cargo"
+if [ -n "$CARGO" ]; then
+  stale="$([ -x "$CLI" ] && find "$ROOT/app" -path "$ROOT/app/target" -prune -o \
+           \( -name '*.rs' -o -name Cargo.toml -o -name Cargo.lock \) -newer "$CLI" -print -quit || echo missing)"
+  if [ -n "$stale" ]; then
+    echo "loom: building the runner (app/cli, once after each update) ..." >&2
+    "$CARGO" build --release --locked -q -p loom-cli --manifest-path "$ROOT/app/Cargo.toml" >&2
+  fi
+fi
+[ -x "$CLI" ] || { echo "loom: the runner (loom-cli) is not built yet: run ./setup.sh, or: cd app && cargo build --release -p loom-cli" >&2; exit 2; }
+exec "$CLI" "$@"

@@ -1,15 +1,15 @@
 [package]
-name = "gsp-studio"
+name = "loom-studio"
 description = "Desktop app: pick modules, configure and start pipeline runs, watch progress and logs"
 version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "gsp-studio"
+name = "loom-studio"
 path = "src/main.rs"
 
 [dependencies]
-gsp-core.workspace = true
+loom-core.workspace = true
 anyhow.workspace = true
 indexmap.workspace = true
 libc.workspace = true

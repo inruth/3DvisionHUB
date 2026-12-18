@@ -8,11 +8,11 @@ import os
 import cv2
 import numpy as np
 
-import gsp
+import loom
 
 E = os.environ
-P = lambda k: E['GSP_P_' + k.upper()]  # noqa: E731
-BAG, OUT = E['GSP_IN_BAG'], E['GSP_OUT']
+P = lambda k: E['LOOM_P_' + k.upper()]  # noqa: E731
+BAG, OUT = E['LOOM_IN_BAG'], E['LOOM_OUT']
 
 
 def frames():
@@ -27,14 +27,14 @@ def frames():
     the pose at its timestamp in your trajectory (LIO / SLAM / GNSS) and apply your
     camera <- LiDAR extrinsic. Undistort here if your camera is not a pinhole.
     """
-    raise NotImplementedError('fill in frames() in ' + os.path.join(E['GSP_MODULE_DIR'], 'main.py'))
+    raise NotImplementedError('fill in frames() in ' + os.path.join(E['LOOM_MODULE_DIR'], 'main.py'))
     yield
 
 
 def map_points():
     """TODO: return an N x 6 array (x y z r g b, world frame) to start training from and to
     check splats against: your LiDAR map, or np.zeros((0, 6)) if you have none."""
-    raise NotImplementedError('fill in map_points() in ' + os.path.join(E['GSP_MODULE_DIR'], 'main.py'))
+    raise NotImplementedError('fill in map_points() in ' + os.path.join(E['LOOM_MODULE_DIR'], 'main.py'))
 
 
 def write_model(path, cams, imgs, pts):
@@ -63,7 +63,7 @@ def write_ply(path, pts):
             f.write(f'{x} {y} {z} {int(r)} {int(g)} {int(b)}\n')
 
 
-gsp.stage('frames')
+loom.stage('frames')
 ds = os.path.join(OUT, 'dataset')
 cams, imgs = {}, []
 for i, (name, img, cam, q, t) in enumerate(frames(), 1):
@@ -72,10 +72,10 @@ for i, (name, img, cam, q, t) in enumerate(frames(), 1):
     cv2.imwrite(dst, img)
     cams[cam['id']] = cam
     imgs.append({'id': i, 'camera_id': cam['id'], 'name': name, 'qvec': list(q), 'tvec': list(t)})
-gsp.metric('images', len(imgs))
+loom.metric('images', len(imgs))
 
-gsp.stage('map')
+loom.stage('map')
 pts = np.asarray(map_points(), dtype=float).reshape(-1, 6)
 write_model(os.path.join(ds, 'sparse/0'), cams, imgs, pts)
 write_ply(os.path.join(OUT, 'map.ply'), pts)
-gsp.metric('map_points', len(pts))
+loom.metric('map_points', len(pts))

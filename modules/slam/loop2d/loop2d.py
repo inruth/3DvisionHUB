@@ -31,17 +31,17 @@ from sensor_msgs.msg import PointCloud2
 from scipy.spatial.transform import Rotation as Rot, Slerp
 from scipy.spatial import cKDTree
 from scipy.optimize import least_squares
-import gsp
+import loom
 
 E = os.environ
-P = lambda k: E[f'GSP_P_{k.upper()}']
-OUT, BAG = E['GSP_OUT'], E['GSP_IN_BAG']
+P = lambda k: E[f'LOOM_P_{k.upper()}']
+OUT, BAG = E['LOOM_OUT'], E['LOOM_IN_BAG']
 SUB_S, RES, BM = float(P('submap_s')), float(P('res')), float(P('band_margin'))
 MAX_ROT, MAX_SHIFT, MIN_SCORE = float(P('max_rot')), float(P('max_shift')), float(P('min_score'))
 STEP, RMIN, RMAX = int(P('point_step')), float(P('min_range')), float(P('max_range'))
 
 # ---------------------------------------------------------------- input
-tr = np.loadtxt(E['GSP_IN_TRAJECTORY'], comments='#')
+tr = np.loadtxt(E['LOOM_IN_TRAJECTORY'], comments='#')
 tt, pos = tr[:, 0], tr[:, 1:4]
 rot = Rot.from_quat(tr[:, 4:8])
 slerp = Slerp(tt, rot)
@@ -107,7 +107,7 @@ def scans(limit=None):
 
 
 # ---------------------------------------------------------------- 1. gravity axis, height band
-gsp.stage('level')
+loom.stage('level')
 first = np.vstack([w for _, _, w in scans(60)])
 if P('up') == 'planes':
     v = np.unique(np.floor(first / 0.05), axis=0) * 0.05 + 0.025
@@ -156,10 +156,10 @@ print(f'floor {floor:.2f} m, ceiling {ceil:.2f} m -> slice {BAND[0]:.2f} .. {BAN
 del first, zs
 
 # ---------------------------------------------------------------- 2. slice of every scan
-gsp.stage('read')
+loom.stage('read')
 scan_t, scan_xy = [], []
 for n, t, w in scans():
-    gsp.progress(n, N_SCANS, 'scans')
+    loom.progress(n, N_SCANS, 'scans')
     q = w @ L.T
     k = (q[:, 2] > BAND[0]) & (q[:, 2] < BAND[1])
     scan_t.append(float(np.median(t)))
@@ -254,11 +254,11 @@ def match(A, xy, guess, rot_win, shift_win, rot_step, ox=0, oy=0):
 
 
 # ---------------------------------------------------------------- 4. place submaps one by one
-gsp.stage('place')
+loom.stage('place')
 T = [np.zeros(3)]
 place_score = [1.0]
 ref = raster(subs[0], None)
-for k in gsp.track(range(1, len(subs)), label='submaps'):
+for k in loom.track(range(1, len(subs)), label='submaps'):
     A = field((ref >= 3).astype(np.float32))
     sc, Tk = match(A, subs[k], T[-1], MAX_ROT, MAX_SHIFT, 0.5)
     sc2, Tk2 = match(A, subs[k], Tk, 0.5, 0.15, 0.1)  # refine
@@ -274,7 +274,7 @@ T = np.array(T)
 print('placement: heading correction ' + ' '.join(f'{math.degrees(x):+.1f}' for x in T[:, 2]))
 
 # ---------------------------------------------------------------- 5. pose graph
-gsp.stage('graph')
+loom.stage('graph')
 G_ROT, G_SHIFT, G_STEP = 2.0, 0.3, 0.25  # loop search around the placement
 COARSE = max(1, int(round(1.0 / RES)))  # 1 m cells for the pair test
 
@@ -371,7 +371,7 @@ with open(os.path.join(OUT, 'trajectory.tum'), 'w') as f:
         f.write(f'{t:.9f} {p[0]:.9f} {p[1]:.9f} {p[2]:.9f} {q[0]:.9f} {q[1]:.9f} {q[2]:.9f} {q[3]:.9f}\n')
 
 # ---------------------------------------------------------------- plans, report
-gsp.stage('report')
+loom.stage('report')
 Cs = corr_at(scan_t)
 after = np.vstack([apply(Cs[i], scan_xy[i]) for i in range(len(scan_xy)) if len(scan_xy[i])])
 before = np.vstack([x for x in scan_xy if len(x)])
@@ -411,7 +411,7 @@ rep = {
 }
 json.dump(rep, open(os.path.join(OUT, 'report.json'), 'w'), indent=1)
 json.dump({'wall_cells_before': occ_b, 'wall_cells_after': occ_a, 'loop_edges': len(edges)}, open(os.path.join(OUT, 'summary.json'), 'w'))
-gsp.metric('wall_cells_ratio', round(occ_a / max(occ_b, 1), 3))
-gsp.metric('loop_edges', len(edges))
-gsp.metric('heading_correction_deg_max', round(float(np.degrees(np.abs(X[:, 2]).max())), 2))
+loom.metric('wall_cells_ratio', round(occ_a / max(occ_b, 1), 3))
+loom.metric('loop_edges', len(edges))
+loom.metric('heading_correction_deg_max', round(float(np.degrees(np.abs(X[:, 2]).max())), 2))
 print(f'wall cells {occ_b:,} -> {occ_a:,} ({occ_a / max(occ_b, 1):.0%}); plans in {OUT}')

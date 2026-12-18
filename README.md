@@ -1,7 +1,7 @@
-# 3dgs-pipeline
+# Sensorloom
 
-Modular 3D Gaussian Splatting pipeline: photos, video files or ROS 2 bags in, splats (`.ply`) out.
-Every step is a self-contained **module** with a `module.toml` manifest, so a runner (or the
+3D Gaussian splats from your own sensor rig. Recordings from LiDAR and cameras (ROS 2 bags), or
+plain photos and video, go in; splats (`.ply`) come out. Every step is a self-contained **module** with a `module.toml` manifest, so a runner (or the
 desktop app in `app/`) can list them, let you pick one per category (CUDA version, GPU profile,
 trainer, …), and run them without knowing what is inside. Swap trainers (Inria 3DGS, NVIDIA
 3DGUT, gsplat) on the same data, and add your own sensor rig without touching the rest.
@@ -11,13 +11,13 @@ trainer, …), and run them without knowing what is inside. Swap trainers (Inria
 You need Linux with an NVIDIA GPU (8 GB or more works best), its driver, and the CUDA 13 toolkit. No Rust
 and no 3DGS background needed.
 
-1. Download `gsp-studio-<version>-linux-x86_64.tar.gz` from
-   [Releases](https://github.com/inruth/3DvisionHUB/releases) and unpack it.
+1. Download `sensorloom-<version>-linux-x86_64.tar.gz` from
+   [Releases](https://github.com/inruth/sensorloom/releases) and unpack it.
 2. In that folder run `./setup.sh`. It installs the Python environments (a few GB of
    downloads the first time) and ends with a check of what is ready.
 3. Get the sample (160 drone photos of a tree with camera poses, 130 MB):
    `scripts/get-sample.sh`.
-4. Start the app: `bin/gsp-studio` (or `app/desktop/install.sh` once, for an app-menu icon).
+4. Start the app: `bin/loom-studio` (or `app/desktop/install.sh` once, for an app-menu icon).
 5. **New run**: From *Photos with camera poses (COLMAP)*, *Choose folder…*
    `data/in/sample-tree`, **Start run**.
 6. **Runs** shows each step's progress and log. When it is done, **Open in SuperSplat** shows
@@ -45,14 +45,14 @@ on PATH, e.g. `sudo apt install ffmpeg colmap` if your distro's COLMAP is new en
 ./setup.sh            # torch + the Inria rasterizers + gsplat in ~/venvs/3dgs (Inria 3DGS, gsplat)
 ./setup.sh --3dgut    # also NVIDIA 3DGUT in ~/src/3dgrut (slow: builds kaolin)
 ./setup.sh --ros      # also ~/venvs/ros for ROS 2 bags (ROS 2 must be installed)
-bin/gsp doctor        # what each step needs and whether this machine has it
+bin/loom doctor        # what each step needs and whether this machine has it
 ```
 
-`setup.sh` also builds the runner that `bin/gsp` calls (`gsp-cli`, Rust); if Rust is not
+`setup.sh` also builds the runner that `bin/loom` calls (`loom-cli`, Rust); if Rust is not
 installed it installs it for your user with rustup (a C compiler is needed: `build-essential`).
 The release bundle ships the runner prebuilt, so there it skips this. `setup.sh` is safe to rerun. Other locations: `--venvs DIR`, `--3dgrut-dir DIR`, `--cuda DIR`;
 it writes them to `config/local.toml` (git-ignored; see `config/local.example.toml`). The app's
-**Setup** tab shows the same check as `bin/gsp doctor`, with the fix for anything missing.
+**Setup** tab shows the same check as `bin/loom doctor`, with the fix for anything missing.
 
 ## Your own rig
 
@@ -74,7 +74,7 @@ private repository, so your rig never ends up here.
 - [docs/GUIDE.md](docs/GUIDE.md): repository layout, how modules are chosen, command-line usage
 - [docs/MODULES.md](docs/MODULES.md): the module contract, for adding trainers and other steps
 - [docs/templates/README.md](docs/templates/README.md): adding your own sensor rig
-- [app/README.md](app/README.md): GSP Studio and gsp-cli, building, releases
+- [app/README.md](app/README.md): Sensorloom Studio and loom-cli, building, releases
 
 ## Credits
 
@@ -91,7 +91,7 @@ Matthew Guertin (2020), licensed [CC BY 4.0](https://creativecommons.org/license
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Questions go to
-[Discussions](https://github.com/inruth/3DvisionHUB/discussions); changes are listed in
+[Discussions](https://github.com/inruth/sensorloom/discussions); changes are listed in
 [CHANGELOG.md](CHANGELOG.md).
 
 ## License

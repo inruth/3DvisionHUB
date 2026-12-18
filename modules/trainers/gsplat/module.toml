@@ -6,7 +6,7 @@ select      = "one"
 description = "nerfstudio gsplat (Apache-2.0, pip `gsplat` in the gs runtime). Own compact trainer: masked L1+SSIM, classic densification or (experimental) MCMC with a Gaussian cap, optional antialiasing. Exports Inria-layout splat.ply, so render/eval/cleanup work as for Inria."
 requires    = ["platform", "profiles"]
 
-[check]                  # what `gsp doctor` and GSP Studio's Setup screen verify
+[check]                  # what `loom doctor` and Sensorloom Studio's Setup screen verify
 imports = { gs = ["torch", "gsplat", "simple_knn", "plyfile", "cv2"] }
 hint    = "./setup.sh (installs gsplat 1.5.3)."
 
@@ -135,7 +135,7 @@ help = "Continue from this ckpt_*.pt. Set by fit on a VRAM retry; normally empty
 [params.freespace_weight]
 type = "float"
 default = 0.0
-help = "LiDAR free-space penalty: opacity of the Gaussians a view draws whose centre lies in space LiDAR rays passed through (depth ghosts, floaters). Needs depths/ (dataset.lidar_depth); grid from lib/gsp_freespace.py. 0 = off."
+help = "LiDAR free-space penalty: opacity of the Gaussians a view draws whose centre lies in space LiDAR rays passed through (depth ghosts, floaters). Needs depths/ (dataset.lidar_depth); grid from lib/loom_freespace.py. 0 = off."
 
 [params.freespace_voxel]
 type = "float"

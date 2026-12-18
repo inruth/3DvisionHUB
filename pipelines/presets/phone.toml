@@ -1,6 +1,6 @@
 # Phone video (normal lens). Starting point: tune and note what works.
 
-[menu]                   # a Setup under From "Video file" in GSP Studio
+[menu]                   # a Setup under From "Video file" in Sensorloom Studio
 from     = "Video file"
 setup    = "Phone video"
 pipeline = "video_to_splat"

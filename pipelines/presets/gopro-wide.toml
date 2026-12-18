@@ -1,6 +1,6 @@
 # GoPro in Wide / SuperView / HyperView (strong fisheye distortion).
 
-[menu]                   # a Setup under From "Video file" in GSP Studio
+[menu]                   # a Setup under From "Video file" in Sensorloom Studio
 from     = "Video file"
 setup    = "GoPro, Wide / SuperView lens"
 pipeline = "video_to_splat"

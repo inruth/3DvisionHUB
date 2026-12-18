@@ -5,7 +5,7 @@ Compact trainer on gsplat's rasterizer and strategies: images kept as uint8 (CPU
 iterations, means lr decayed 100x, MCMC (hard cap) or classic densification.
 Options: exposure (per-image 3x4 colour transform), depth_weight (L1 on inverse depth where the
 dataset has depths/, like Inria's), pose_opt (one rigid correction per capture moment),
-freespace_weight (opacity penalty on Gaussians in LiDAR free space, lib/gsp_freespace.py).
+freespace_weight (opacity penalty on Gaussians in LiDAR free space, lib/loom_freespace.py).
 """
 
 import ctypes
@@ -21,23 +21,23 @@ import time
 ctypes.CDLL('libc.so.6').mallopt(-3, 1 << 20)  # M_MMAP_THRESHOLD
 import numpy as np
 import torch
-import gsp
+import loom
 
 E = os.environ
-sys.path.insert(0, os.path.join(E['GSP_ROOT'], 'lib'))
-sys.path.insert(0, os.path.join(E['GSP_VENDOR'], 'gaussian-splatting'))
-sys.path.insert(0, E['GSP_MODULE_DIR'])
+sys.path.insert(0, os.path.join(E['LOOM_ROOT'], 'lib'))
+sys.path.insert(0, os.path.join(E['LOOM_VENDOR'], 'gaussian-splatting'))
+sys.path.insert(0, E['LOOM_MODULE_DIR'])
 from common import load_cameras, load_image, save_ply, SH_C0
 from colmap_io import read_ply_points
 from gsplat import rasterization
 from gsplat.strategy import MCMCStrategy, DefaultStrategy
 from utils.loss_utils import ssim
 
-P = lambda k: E[f'GSP_P_{k.upper()}']
+P = lambda k: E[f'LOOM_P_{k.upper()}']
 ITERS, MW, DEV = int(P('iterations')), int(P('max_width')), P('data_device')
 STRAT, SH_DEG, LAM = P('strategy'), int(P('sh_degree')), float(P('ssim_lambda'))
 UNTIL = int(P('densify_until_iter'))
-DS, OUT = E['GSP_IN_DATASET'], E['GSP_OUT']
+DS, OUT = E['LOOM_IN_DATASET'], E['LOOM_OUT']
 MODEL = os.path.join(OUT, 'model')
 CK_EVERY, START = int(P('checkpoint_every')), P('start_checkpoint')
 EXPO, POSE, DEPTH_W = P('exposure') == '1', P('pose_opt') == '1', float(P('depth_weight'))
@@ -47,10 +47,10 @@ np.random.seed(0)
 dev = 'cuda'
 
 # ---- data
-gsp.stage('load')
+loom.stage('load')
 cams = load_cameras(DS, MW)
 imgs = []
-for name, V, K, W, H in gsp.track(cams, label='images'):
+for name, V, K, W, H in loom.track(cams, label='images'):
     t = torch.from_numpy(load_image(DS, name, W, H))
     imgs.append(t.to(dev) if DEV == "cuda" else t)
 Vs = torch.tensor(np.stack([c[1] for c in cams]), device=dev)
@@ -107,8 +107,8 @@ def viewmat(i):
 
 
 # ---- init
-if 'GSP_IN_INIT' in E:
-    xyz, rgb = read_ply_points(E['GSP_IN_INIT'])
+if 'LOOM_IN_INIT' in E:
+    xyz, rgb = read_ply_points(E['LOOM_IN_INIT'])
 else:
     from colmap_io import read_model
 
@@ -117,10 +117,10 @@ else:
 xyz = torch.tensor(np.asarray(xyz), dtype=torch.float32, device=dev)
 freespace = None
 if FREE_W > 0:
-    import gsp_freespace
+    import loom_freespace
 
-    gsp.stage('freespace')
-    freespace = gsp_freespace.build(
+    loom.stage('freespace')
+    freespace = loom_freespace.build(
         DS, cams, xyz, voxel=float(P('freespace_voxel')), margin=float(P('freespace_margin')), min_hits=int(P('freespace_min_hits'))
     )
 rgb = torch.tensor(np.asarray(rgb), dtype=torch.float32, device=dev)
@@ -174,7 +174,7 @@ os.makedirs(MODEL, exist_ok=True)
 if not START:
     for f in glob.glob(os.path.join(MODEL, 'ckpt_*.pt')):
         os.remove(f)
-gsp.stage('train')
+loom.stage('train')
 order = np.random.permutation(len(cams))
 t0, last = time.time(), first
 for step in range(first, ITERS):
@@ -228,7 +228,7 @@ for step in range(first, ITERS):
     if STRAT == 'mcmc':
         loss = loss + float(P('opacity_reg')) * torch.sigmoid(splats['opacities']).mean() + float(P('scale_reg')) * torch.exp(splats['scales']).mean()
     loss.backward()
-    if FREE_W and E.get('GSP_DEBUG') and step % 250 == 0:
+    if FREE_W and E.get('LOOM_DEBUG') and step % 250 == 0:
         with torch.no_grad():  # photometric vs free-space gradient on the ghosts' opacity logits
             g, x = splats['opacities'].grad, splats['opacities']
             gp = g - FREE_W * torch.sigmoid(x) * (1 - torch.sigmoid(x)) * ghost.float()
@@ -259,8 +259,8 @@ for step in range(first, ITERS):
     else:
         strategy.step_post_backward(splats, opt, state, step, info, packed=False)
     if step % 100 == 0 or step == ITERS - 1:
-        gsp.progress(step + 1, ITERS, 'it')
-    if E.get('GSP_DEBUG') and step % 250 == 0:
+        loom.progress(step + 1, ITERS, 'it')
+    if E.get('LOOM_DEBUG') and step % 250 == 0:
         with torch.no_grad():
             sc = torch.exp(splats['scales']).max(-1).values
             print(
@@ -281,7 +281,7 @@ for step in range(first, ITERS):
             os.path.join(MODEL, f'ckpt_{step}.pt'),
         )
 
-gsp.stage('export')
+loom.stage('export')
 sp = {k: v.detach() for k, v in splats.items()}
 torch.save({'splats': sp, 'step': ITERS, 'sh_degree': SH_DEG, 'max_width': MW}, os.path.join(MODEL, 'ckpt.pt'))
 save_ply(os.path.join(OUT, 'splat.ply'), sp)
@@ -289,24 +289,24 @@ if POSE:
     with torch.no_grad():
         rot = pose.detach()[:, :3].norm(dim=1) * 180 / math.pi
     json.dump({'groups': {k: pose[j].detach().tolist() for k, j in gid.items()}}, open(os.path.join(MODEL, 'pose_corrections.json'), 'w'))
-    gsp.metric('pose_shift_cm_mean', round(float(pose.detach()[:, 3:].norm(dim=1).mean()) * 100, 2))
-    gsp.metric('pose_shift_cm_max', round(float(pose.detach()[:, 3:].norm(dim=1).max()) * 100, 2))
-    gsp.metric('pose_rot_deg_max', round(float(rot.max()), 3))
+    loom.metric('pose_shift_cm_mean', round(float(pose.detach()[:, 3:].norm(dim=1).mean()) * 100, 2))
+    loom.metric('pose_shift_cm_max', round(float(pose.detach()[:, 3:].norm(dim=1).max()) * 100, 2))
+    loom.metric('pose_rot_deg_max', round(float(rot.max()), 3))
 if EXPO:
     # model/exposure.json in Inria's layout (img @ M[:, :3] + M[:, 3]); here img @ E[:, :3].T + E[:, 3]
-    import gsp_exposure
+    import loom_exposure
 
     ex = exposure.detach().cpu().numpy()
-    gsp_exposure.save(MODEL, {c[0]: np.concatenate([ex[i, :, :3].T, ex[i, :, 3:]], 1) for i, c in enumerate(cams)})
-    gsp.metric('exposure_gain_spread', round(float(exposure.detach()[:, :, :3].diagonal(dim1=1, dim2=2).mean(1).std()), 4))
+    loom_exposure.save(MODEL, {c[0]: np.concatenate([ex[i, :, :3].T, ex[i, :, 3:]], 1) for i, c in enumerate(cams)})
+    loom.metric('exposure_gain_spread', round(float(exposure.detach()[:, :, :3].diagonal(dim1=1, dim2=2).mean(1).std()), 4))
 for f in glob.glob(os.path.join(MODEL, 'ckpt_*.pt')):
     os.remove(f)
-gsp.metric('gaussians', len(sp['means']))
+loom.metric('gaussians', len(sp['means']))
 if freespace is not None:
     with torch.no_grad():
         f = freespace.lookup(sp['means'])
         o = torch.sigmoid(sp['opacities'])
-    gsp.metric('freespace_gaussians_frac', round(float(f.float().mean()), 4))
-    gsp.metric('freespace_opacity_frac', round(float(o[f].sum() / o.sum()), 4))
+    loom.metric('freespace_gaussians_frac', round(float(f.float().mean()), 4))
+    loom.metric('freespace_opacity_frac', round(float(o[f].sum() / o.sum()), 4))
     print(f'Gaussians in LiDAR free space: {f.float().mean():.1%} ({o[f].sum() / o.sum():.1%} of the opacity)')
 print(f'{len(sp["means"]):,} Gaussians -> {os.path.join(OUT, "splat.ply")}')

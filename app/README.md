@@ -1,38 +1,38 @@
-# GSP Studio (app/)
+# Sensorloom Studio (app/)
 
 Linux desktop app for the module tree, in Rust. Three crates:
 
 | Crate | What it is |
 |---|---|
-| `core/` (`gsp-core`) | The module contract (`docs/MODULES.md`) as a library: reads `module.toml`, pipelines and presets, resolves platform + profile, merges params (default < profile < pipeline < preset < set), plans a run, executes entries in their own process groups, writes `status.json` / `run.json`, reads runs back. No GUI code. |
-| `cli/` (`gsp-cli`) | The runner's command line (`list`, `show`, `run`, `pipeline`, `status`, `doctor`, `help`); `bin/gsp` runs it. |
-| `gui/` (`gsp-studio`) | egui desktop app: **New run**, **Runs**, **Modules**. |
+| `core/` (`loom-core`) | The module contract (`docs/MODULES.md`) as a library: reads `module.toml`, pipelines and presets, resolves platform + profile, merges params (default < profile < pipeline < preset < set), plans a run, executes entries in their own process groups, writes `status.json` / `run.json`, reads runs back. No GUI code. |
+| `cli/` (`loom-cli`) | The runner's command line (`list`, `show`, `run`, `pipeline`, `status`, `doctor`, `help`); `bin/loom` runs it. |
+| `gui/` (`loom-studio`) | egui desktop app: **New run**, **Runs**, **Modules**. |
 
 ## Get it
 
-**Prebuilt (no Rust needed):** download `gsp-studio-<version>-linux-x86_64.tar.gz` from the
-repository's GitHub Releases. It is the whole repo at that version plus `bin/gsp-studio` and
-`bin/gsp-cli`, built on Ubuntu 22.04 (runs on glibc 2.35 or newer):
+**Prebuilt (no Rust needed):** download `sensorloom-<version>-linux-x86_64.tar.gz` from the
+repository's GitHub Releases. It is the whole repo at that version plus `bin/loom-studio` and
+`bin/loom-cli`, built on Ubuntu 22.04 (runs on glibc 2.35 or newer):
 
 ```bash
-tar xzf gsp-studio-0.5.0-linux-x86_64.tar.gz && cd gsp-studio-0.5.0-linux-x86_64
+tar xzf sensorloom-0.5.0-linux-x86_64.tar.gz && cd sensorloom-0.5.0-linux-x86_64
 ./setup.sh             # Python environments
-bin/gsp-studio         # finds the modules next to it; no GSP_ROOT needed
+bin/loom-studio         # finds the modules next to it; no LOOM_ROOT needed
 ```
 
 **From source:**
 
 ```bash
 cd app && cargo build --release
-./target/release/gsp-studio        # from anywhere inside the repo, or set GSP_ROOT
+./target/release/loom-studio        # from anywhere inside the repo, or set LOOM_ROOT
 ```
 
-`gsp-studio` looks for `gsp-cli` next to itself, so build the whole workspace.
+`loom-studio` looks for `loom-cli` next to itself, so build the whole workspace.
 
-**Click-to-open launcher:** `desktop/install.sh` adds *GSP Studio* (with icon) to the app menu and
+**Click-to-open launcher:** `desktop/install.sh` adds *Sensorloom Studio* (with icon) to the app menu and
 `~/Desktop`; pin it to the dock from the app grid. In a release it uses the bundled binaries, in a
-git checkout it builds them first (`--no-build` skips that). `desktop/gsp-studio-launch` starts the
-app with your terminal environment (`~/.bashrc`: PATH, conda, CUDA) and `GSP_ROOT` set.
+git checkout it builds them first (`--no-build` skips that). `desktop/loom-studio-launch` starts the
+app with your terminal environment (`~/.bashrc`: PATH, conda, CUDA) and `LOOM_ROOT` set.
 `--uninstall` removes it. The `.desktop` file is generated (it holds this machine's absolute
 paths), so it is not in the repo.
 
@@ -41,28 +41,28 @@ paths), so it is not in the repo.
 Bump `[workspace.package] version` in `Cargo.toml`, commit, then push a tag with that version:
 
 ```bash
-git tag -a v0.5.0 -m "GSP Studio 0.5.0" && git push origin v0.5.0
+git tag -a v0.5.0 -m "Sensorloom Studio 0.5.0" && git push origin v0.5.0
 ```
 
 `.github/workflows/release.yml` checks the tag matches `Cargo.toml`, runs `app/release.sh` in an
 Ubuntu 22.04 container (build, tests, package) and publishes a GitHub Release with
-`gsp-studio-<version>-linux-x86_64.tar.gz` and its `.sha256`. The bundle is `git archive` of the
+`sensorloom-<version>-linux-x86_64.tar.gz` and its `.sha256`. The bundle is `git archive` of the
 tag (git-ignored files such as `local/` and `config/local.toml` are never in it) plus the stripped
 binaries in `bin/`, `VERSION` (commit, build date, glibc, rustc) and `RELEASE.txt`.
 
 `app/release.sh` also runs locally: `--tag` creates the tag, `--no-test` skips the tests,
 `--allow-dirty` makes a trial build (marked `-dirty`, never tagged). A local build needs this
 machine's glibc or newer, so publish the CI one. `.github/workflows/ci.yml` builds and tests every
-push and pull request the same way, and checks that `bin/gsp` and `gsp-cli` plan identical runs.
+push and pull request the same way, and checks that `bin/loom` and `loom-cli` plan identical runs.
 
 ## How it works
 
-- **Runs are detached.** *Start run* launches `gsp-cli pipeline …` in its own session
+- **Runs are detached.** *Start run* launches `loom-cli pipeline …` in its own session
   (`data/out/<run>/runner.log` gets its output). Closing the app, or its terminal, never stops
   a training run; reopening it shows the run again from its files.
 - **The files are the interface.** The app only reads `data/out/*/run.json` and each node's
   `<entry>.status.json` (polled twice a second) and tails `<entry>.log`. Runs started with
-  `bin/gsp` show up the same way.
+  `bin/loom` show up the same way.
 - **Stop** sends SIGTERM to the runner, which stops the running step's whole process group
   (SIGKILL after `stop_grace`) and marks the step and run `cancelled`. If the runner died, Stop
   signals the entry's process group directly; such runs show as `interrupted`.
@@ -76,7 +76,7 @@ push and pull request the same way, and checks that `bin/gsp` and `gsp-cli` plan
 
 ## Screens
 
-- **Setup**: what each step needs on this machine (`gsp-cli doctor`): GPU and profile, the Python
+- **Setup**: what each step needs on this machine (`loom-cli doctor`): GPU and profile, the Python
   environments, then every module with ✔ or what is missing and how to fix it. Checked in the
   background at startup; the tab shows ⚠ and a count when something is missing, and a fresh repo
   (no runs yet) opens on it. New run warns when the plan uses a step that is not set up.
@@ -123,19 +123,19 @@ Compare puts these next to each other and states the reading ("data-limited: …
 cargo test                       # unit tests + checks against the real module tree
 ```
 
-Parity with `bin/gsp` was checked by diffing `--dry-run` output (resolved inputs and every
-`GSP_P_*` value) on 10 cases across all three pipelines, both profiles, presets, `--from`,
+Parity with `bin/loom` was checked by diffing `--dry-run` output (resolved inputs and every
+`LOOM_P_*` value) on 10 cases across all three pipelines, both profiles, presets, `--from`,
 optional nodes and config errors: identical. Real runs (Inria end to end, 3DGUT cancel,
-resume, stop from the GUI) produce the same `run.json` / `status.json` fields as `bin/gsp`, plus
+resume, stop from the GUI) produce the same `run.json` / `status.json` fields as `bin/loom`, plus
 a `runner` field.
 
 ## Notes
 
 - eframe/egui are pinned to 0.35 because the installed toolchain is rustc 1.92 (egui ≥ 0.36
   needs 1.95). Bumping later is a version change in `gui/Cargo.toml` plus minor API fixes.
-- Not in the app yet: running a single module (use `gsp-cli run`), a native file dialog, a
+- Not in the app yet: running a single module (use `loom-cli run`), a native file dialog, a
   splat viewer (open `splat.ply` in SuperSplat), queueing several runs on one GPU, remote
   machines.
 
-Checks without a desktop screenshot tool: `GSP_STUDIO_TAB=new GSP_STUDIO_SCREENSHOT=out.ppm
-gsp-studio` opens New run, writes the window to `out.ppm` after a few frames and quits.
+Checks without a desktop screenshot tool: `LOOM_STUDIO_TAB=new LOOM_STUDIO_SCREENSHOT=out.ppm
+loom-studio` opens New run, writes the window to `out.ppm` after a few frames and quits.

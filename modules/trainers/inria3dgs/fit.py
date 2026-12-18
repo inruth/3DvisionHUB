@@ -11,15 +11,15 @@ import glob
 import os
 import re
 import sys
-import gsp_fit as F
+import loom_fit as F
 
 BASE_RAM = 2600  # MiB: python, torch, CUDA context, PIL while loading (measured)
 BASE_VRAM = 900  # MiB: CUDA context, rasterizer workspace
 GROWTH = 3.0  # final Gaussians / init points (indoor LiDAR capture: 300k -> ~750k)
 BYTES_PER_GAUSSIAN = 1100
 
-n, W, H = F.dataset_images(F.E['GSP_IN_DATASET'])
-init = F.ply_points(F.E.get('GSP_IN_INIT', '')) or 100_000
+n, W, H = F.dataset_images(F.E['LOOM_IN_DATASET'])
+init = F.ply_points(F.E.get('LOOM_IN_INIT', '')) or 100_000
 mw, dev = F.param('max_width', int), F.param('data_device')
 until, grad = F.param('densify_until_iter', int), F.param('densify_grad_threshold', float)
 bram, bvram = F.budget()
@@ -45,7 +45,7 @@ elif reason == 'vram':
     else:
         until = max(3000, int(until * 0.75) // 100 * 100)
         grad = round(grad * 1.5, 6)
-    ckpts = sorted(glob.glob(os.path.join(F.E['GSP_OUT'], 'model', 'chkpnt*.pth')), key=lambda p: int(re.findall(r'\d+', os.path.basename(p))[0]))
+    ckpts = sorted(glob.glob(os.path.join(F.E['LOOM_OUT'], 'model', 'chkpnt*.pth')), key=lambda p: int(re.findall(r'\d+', os.path.basename(p))[0]))
     if ckpts:
         F.set_param('start_checkpoint', ckpts[-1])
 

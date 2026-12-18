@@ -12,18 +12,18 @@ import sys
 import numpy as np
 import cv2
 
-sys.path.insert(0, os.path.join(os.environ['GSP_ROOT'], 'lib'))
+sys.path.insert(0, os.path.join(os.environ['LOOM_ROOT'], 'lib'))
 from colmap_io import read_ply_points
 
 E = os.environ
-SRC, WORK = E['GSP_IN_DATASET'], sys.argv[1]
+SRC, WORK = E['LOOM_IN_DATASET'], sys.argv[1]
 shutil.rmtree(WORK, ignore_errors=True)
 os.makedirs(os.path.join(WORK, 'sparse/0'))
 log = lambda *a: print(*a, file=sys.stderr)
 
 sp = os.path.join(SRC, 'sparse/0')
 for f in os.listdir(sp):
-    if f.split('.')[0] in ('cameras', 'images') or (f.startswith('points3D') and 'GSP_IN_INIT' not in E):
+    if f.split('.')[0] in ('cameras', 'images') or (f.startswith('points3D') and 'LOOM_IN_INIT' not in E):
         os.symlink(os.path.realpath(os.path.join(sp, f)), os.path.join(WORK, 'sparse/0', f))
 
 img_root, msk_root = os.path.join(SRC, 'images'), os.path.join(SRC, 'masks')
@@ -44,7 +44,7 @@ else:
     os.symlink(os.path.realpath(img_root), os.path.join(WORK, 'images'))
 
 dep = os.path.join(SRC, 'depths')
-if os.path.isdir(dep) and float(E.get('GSP_P_DEPTH_WEIGHT', '0')) > 0:
+if os.path.isdir(dep) and float(E.get('LOOM_P_DEPTH_WEIGHT', '0')) > 0:
     # Inria -d: depths/<name>.png (uint16 inverse depth) + sparse/0/depth_params.json per image
     import json
 
@@ -54,18 +54,18 @@ if os.path.isdir(dep) and float(E.get('GSP_P_DEPTH_WEIGHT', '0')) > 0:
         {os.path.splitext(n)[0]: {'scale': dp['scale'], 'offset': dp.get('offset', 0.0)} for n in names},
         open(os.path.join(WORK, 'sparse/0/depth_params.json'), 'w'),
     )
-    log(f'depth maps: {dep} (weight {E["GSP_P_DEPTH_WEIGHT"]})')
+    log(f'depth maps: {dep} (weight {E["LOOM_P_DEPTH_WEIGHT"]})')
 
-if 'GSP_IN_INIT' in E:
-    sys.path.insert(0, os.path.join(E['GSP_VENDOR'], 'gaussian-splatting'))
+if 'LOOM_IN_INIT' in E:
+    sys.path.insert(0, os.path.join(E['LOOM_VENDOR'], 'gaussian-splatting'))
     from scene.dataset_readers import storePly
 
-    xyz, rgb = read_ply_points(E['GSP_IN_INIT'])
+    xyz, rgb = read_ply_points(E['LOOM_IN_INIT'])
     storePly(os.path.join(WORK, 'sparse/0/points3D.ply'), xyz, rgb)
-    log(f'init: {len(xyz):,} points from {E["GSP_IN_INIT"]}')
+    log(f'init: {len(xyz):,} points from {E["LOOM_IN_INIT"]}')
 
 w = cv2.imread(os.path.join(img_root, names[0]), cv2.IMREAD_UNCHANGED).shape[1]
-mw = int(E['GSP_P_MAX_WIDTH'])
+mw = int(E['LOOM_P_MAX_WIDTH'])
 # Inria -r: 1/2/4/8 = scale factor, any other value = target width
 r = mw if (mw and w > mw and mw not in (1, 2, 4, 8)) else 1
 log(f'image width {w}px, max_width {mw} -> -r {r}')

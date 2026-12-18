@@ -13,5 +13,5 @@ app/dist/
 
 # your own rigs, pipelines, presets and notes (docs/MODULES.md, "Local overlay")
 local/
-bin/gsp-studio
-bin/gsp-cli
+bin/loom-studio
+bin/loom-cli

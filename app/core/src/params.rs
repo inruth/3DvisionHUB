@@ -48,7 +48,7 @@ impl PVal {
         }
     }
 
-    /// How the value reaches an entry as `GSP_P_<NAME>`.
+    /// How the value reaches an entry as `LOOM_P_<NAME>`.
     pub fn env_str(&self) -> String {
         match self {
             PVal::Bool(b) => {

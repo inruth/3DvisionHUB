@@ -5,7 +5,7 @@ The stock train.py report scores every pixel, including the masked rig area,
 which is never trained (black in GT, arbitrary in the render). This scores
 only alpha>0 pixels, for every train and test view, and writes per-view CSV.
 
-  $GSP_PY_GS modules/trainers/inria3dgs/tools/eval_masked.py -s <work dir of a train node> -m <model dir> -r <R>
+  $LOOM_PY_GS modules/trainers/inria3dgs/tools/eval_masked.py -s <work dir of a train node> -m <model dir> -r <R>
 """
 
 import os

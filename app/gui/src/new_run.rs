@@ -1,12 +1,12 @@
 //! "New run": a form over the pipeline file whose plan is resolved live with the runner's own
-//! code, then started as a detached `gsp-cli pipeline ...` process.
+//! code, then started as a detached `loom-cli pipeline ...` process.
 use crate::style::{self, GRAY, ORANGE, RED};
 use crate::{rel, Shared};
 use eframe::egui::{self, RichText};
-use gsp_core::manifest::Pipeline;
-use gsp_core::params::Source;
-use gsp_core::plan::{plan_with_gpu, Plan, Request};
 use indexmap::IndexMap;
+use loom_core::manifest::Pipeline;
+use loom_core::params::Source;
+use loom_core::plan::{plan_with_gpu, Plan, Request};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -44,7 +44,7 @@ pub struct NewRun {
     name_auto: bool,
     plan: Option<Result<Plan, String>>,
     /// nodes of the last plan that resolved, so params stay editable while an edit is invalid
-    last_good: Option<Vec<gsp_core::plan::PlannedNode>>,
+    last_good: Option<Vec<loom_core::plan::PlannedNode>>,
     dirty: bool,
     seen_gpu: String,
     /// the profile is the one the GPU gets (not picked by hand), so follow the GPU when it is detected
@@ -90,8 +90,8 @@ impl NewRun {
             });
         }
         for name in crate::presets(&sh.root) {
-            let Ok(t) = gsp_core::manifest::load_preset(&sh.root, &name) else { continue };
-            let m = gsp_core::manifest::Menu::from_table(&t);
+            let Ok(t) = loom_core::manifest::load_preset(&sh.root, &name) else { continue };
+            let m = loom_core::manifest::Menu::from_table(&t);
             let Some(base) = self
                 .setups
                 .iter()
@@ -196,8 +196,8 @@ impl NewRun {
     pub fn load_request(&mut self, sh: &mut Shared, req: Request) {
         self.pipelines = Pipeline::list(&sh.root);
         self.load_setups(sh);
-        let want = gsp_core::util::resolve(&req.pipeline);
-        self.pipe_idx = self.pipelines.iter().position(|p| gsp_core::util::resolve(p) == want).unwrap_or(0);
+        let want = loom_core::util::resolve(&req.pipeline);
+        self.pipe_idx = self.pipelines.iter().position(|p| loom_core::util::resolve(p) == want).unwrap_or(0);
         self.load_pipeline(sh, true);
         self.inputs.extend(req.inputs);
         if let Some(p) = req.platform {
@@ -244,7 +244,7 @@ impl NewRun {
                         0 => sh.note(format!("run {name} finished")),
                         130 => sh.note(format!("run {name} cancelled")),
                         2 => {
-                            let t = gsp_core::runs::tail(log, 2000);
+                            let t = loom_core::runs::tail(log, 2000);
                             sh.error(format!("run {name} did not start: {}", t.lines().last().unwrap_or("").trim()))
                         }
                         _ => sh.error(format!("run {name} failed (exit {code}), see its log")),
@@ -496,7 +496,7 @@ impl NewRun {
                 let t = v.trim();
                 if t.is_empty() {
                     ui.label(RichText::new(if spec.optional { "—" } else { "required" }).color(if spec.optional { GRAY } else { ORANGE }));
-                } else if let Some(why) = gsp_core::kinds::check(spec.kind.trim_end_matches('?'), t) {
+                } else if let Some(why) = loom_core::kinds::check(spec.kind.trim_end_matches('?'), t) {
                     ui.label(RichText::new(why).color(RED));
                 } else {
                     ui.label(RichText::new("✔").color(style::GREEN));
@@ -505,7 +505,7 @@ impl NewRun {
             }
         });
         if let Some((key, folder, title)) = want_pick {
-            let cur = self.inputs.get(&key).map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| sh.root.join(gsp_core::util::expand_user(v)));
+            let cur = self.inputs.get(&key).map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| sh.root.join(loom_core::util::expand_user(v)));
             let start = cur
                 .and_then(|p| if p.is_dir() { Some(p) } else { p.parent().map(Path::to_path_buf) })
                 .filter(|p| p.is_dir())
@@ -537,7 +537,7 @@ impl NewRun {
                 }
                 let line = sh.gpu_line();
                 if !line.is_empty() {
-                    match gsp_core::context::pick_profile(&sh.mods, "auto", &|| line.clone()) {
+                    match loom_core::context::pick_profile(&sh.mods, "auto", &|| line.clone()) {
                         Ok((m, how)) => ui.label(RichText::new(format!("this GPU: {} ({how})", m.name)).weak()),
                         Err(_) => ui.label(RichText::new("no profile fits this GPU; pick one").color(ORANGE)),
                     };
@@ -784,7 +784,7 @@ impl NewRun {
 /// the smallest profile.
 fn default_profile(sh: &Shared) -> String {
     let line = sh.gpu_line();
-    if let Ok((m, _)) = gsp_core::context::pick_profile(&sh.mods, "auto", &|| line.clone()) {
+    if let Ok((m, _)) = loom_core::context::pick_profile(&sh.mods, "auto", &|| line.clone()) {
         return short(&m.id).to_string();
     }
     let mut ps: Vec<_> = sh.mods.in_category("profiles").collect();
@@ -804,9 +804,9 @@ fn list_data_in(root: &Path) -> Vec<String> {
     v
 }
 
-/// Start `gsp-cli` with `req` as a detached process (own session) logging to `<run>/runner.log`.
+/// Start `loom-cli` with `req` as a detached process (own session) logging to `<run>/runner.log`.
 pub fn spawn_runner(root: &Path, req: &Request, dir: &Path) -> Result<Child, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("gsp-cli");
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("loom-cli");
     if !exe.exists() {
         return Err(format!("{} not found (build the whole workspace: cargo build --release)", exe.display()));
     }

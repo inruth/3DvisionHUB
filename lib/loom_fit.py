@@ -1,9 +1,9 @@
 """Helpers for entry `fit` scripts (docs/MODULES.md, "Memory: fit, budgets, retry").
 
 A fit script runs before each attempt of its entry with the entry's environment plus
-GSP_MEM_RAM_MB / GSP_MEM_VRAM_MB (what the step may use now, headroom already taken off),
-GSP_ATTEMPT and GSP_RETRY_REASON ("ram" / "vram" after an out-of-memory failure, else empty).
-It prints `@gsp need ram|vram <MiB>` (its estimate) and `@gsp set <param> <value>` (a param
+LOOM_MEM_RAM_MB / LOOM_MEM_VRAM_MB (what the step may use now, headroom already taken off),
+LOOM_ATTEMPT and LOOM_RETRY_REASON ("ram" / "vram" after an out-of-memory failure, else empty).
+It prints `@loom need ram|vram <MiB>` (its estimate) and `@loom set <param> <value>` (a param
 change for this attempt), and exits 0. It must be quick: no training, no full image reads.
 """
 
@@ -18,31 +18,31 @@ MIN_WIDTH = 480
 
 
 def param(k, cast=str):
-    return cast(E[f'GSP_P_{k.upper()}'])
+    return cast(E[f'LOOM_P_{k.upper()}'])
 
 
 def budget():
-    return int(E.get('GSP_MEM_RAM_MB', 0)), int(E.get('GSP_MEM_VRAM_MB', 0))
+    return int(E.get('LOOM_MEM_RAM_MB', 0)), int(E.get('LOOM_MEM_VRAM_MB', 0))
 
 
 def attempt():
-    return int(E.get('GSP_ATTEMPT', 1)), E.get('GSP_RETRY_REASON', '')
+    return int(E.get('LOOM_ATTEMPT', 1)), E.get('LOOM_RETRY_REASON', '')
 
 
-PINNED = set(os.environ.get('GSP_PINNED', '').split())
+PINNED = set(os.environ.get('LOOM_PINNED', '').split())
 
 
 def set_param(k, v):
     """Change a param for this attempt, unless the user set it (--set / GUI edit): then it is kept."""
     if k in PINNED:
-        if str(v) != os.environ.get(f'GSP_P_{k.upper()}'):
-            print(f'fit would set {k} {v}, kept {os.environ.get(f"GSP_P_{k.upper()}")} (set by you)', file=sys.stderr)
+        if str(v) != os.environ.get(f'LOOM_P_{k.upper()}'):
+            print(f'fit would set {k} {v}, kept {os.environ.get(f"LOOM_P_{k.upper()}")} (set by you)', file=sys.stderr)
         return
-    print(f'@gsp set {k} {v}', flush=True)
+    print(f'@loom set {k} {v}', flush=True)
 
 
 def need(res, mib):
-    print(f'@gsp need {res} {int(mib)}', flush=True)
+    print(f'@loom need {res} {int(mib)}', flush=True)
 
 
 def dataset_images(path):

@@ -15,13 +15,13 @@ import subprocess
 import sys
 import pycolmap
 from PIL import Image
-import gsp
+import loom
 
 E = os.environ
-P = lambda k: E[f'GSP_P_{k.upper()}']
-IMG = os.path.join(E['GSP_IN_IMAGES'], 'images')
-MSK = os.path.join(E['GSP_IN_IMAGES'], 'masks')
-OUT = E['GSP_OUT']
+P = lambda k: E[f'LOOM_P_{k.upper()}']
+IMG = os.path.join(E['LOOM_IN_IMAGES'], 'images')
+MSK = os.path.join(E['LOOM_IN_IMAGES'], 'masks')
+OUT = E['LOOM_OUT']
 WORK, DS = os.path.join(OUT, 'work'), os.path.join(OUT, 'dataset')
 DB = os.path.join(WORK, 'database.db')
 gpu = P('use_gpu')
@@ -68,7 +68,7 @@ if 'FISHEYE' in model and not cam_params:
         f'{model} needs a focal prior (COLMAP >= 4 rejects fisheye pairs without one): set sfm.colmap param fov_deg (horizontal field of view) or camera_params'
     )
 
-gsp.stage('features')
+loom.stage('features')
 colmap(
     'feature_extractor',
     '--database_path',
@@ -89,13 +89,13 @@ matcher = P('matcher')
 if matcher == 'auto':
     matcher = 'exhaustive' if n_img <= int(P('exhaustive_max')) else 'sequential'
     print(f'matcher auto -> {matcher}')
-gsp.stage(f'matching ({matcher})')
+loom.stage(f'matching ({matcher})')
 if matcher == 'sequential':
     colmap('sequential_matcher', '--database_path', DB, '--SequentialMatching.overlap', P('overlap'), '--FeatureMatching.use_gpu', gpu)
 else:
     colmap('exhaustive_matcher', '--database_path', DB, '--FeatureMatching.use_gpu', gpu)
 
-gsp.stage('mapping')
+loom.stage('mapping')
 colmap('mapper', '--database_path', DB, '--image_path', IMG, '--output_path', os.path.join(WORK, 'sparse'), '--Mapper.ba_global_function_tolerance=0.000001')
 
 models = []
@@ -106,10 +106,10 @@ for p in sorted(glob.glob(os.path.join(WORK, 'sparse', '*'))):
 if not models:
     sys.exit('COLMAP produced no model')
 reg, _, best = max(models)
-gsp.metric('registered', reg)
-gsp.metric('images', n_img)
-gsp.metric('models', len(models))
-gsp.stage('undistort')
+loom.metric('registered', reg)
+loom.metric('images', n_img)
+loom.metric('models', len(models))
+loom.stage('undistort')
 print(f'using {os.path.basename(best)}: {reg} of {n_img} images registered ({len(models)} model(s))')
 if reg < int(P('min_registered')):
     sys.exit(f'only {reg} images registered')

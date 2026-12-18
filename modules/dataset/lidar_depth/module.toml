@@ -5,7 +5,7 @@ category    = "dataset"
 select      = "many"
 description = "Project a metric point cloud (LiDAR map) into every camera -> depths/ next to images/. Trainers with depth_weight > 0 add a depth loss where a pixel has LiDAR depth."
 
-[check]                  # what `gsp doctor` and GSP Studio's Setup screen verify
+[check]                  # what `loom doctor` and Sensorloom Studio's Setup screen verify
 imports = { gs = ["pycolmap", "numpy"] }
 hint    = "./setup.sh"
 

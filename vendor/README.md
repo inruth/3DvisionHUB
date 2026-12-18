@@ -20,7 +20,7 @@
   gain ambiguity, so the scene drifted dark (held-out PSNR fell to 13 dB on an indoor capture).
 
 - `train.py`: `--freespace_grid` / `--freespace_weight` add the LiDAR free-space penalty (opacity of
-  drawn Gaussians centred in free space; grid from `lib/gsp_freespace.py`, built by
+  drawn Gaussians centred in free space; grid from `lib/loom_freespace.py`, built by
   `modules/trainers/inria3dgs/train.sh`), same as gsplat's `freespace_weight`.
 
 Licence: see `gaussian-splatting/LICENSE.md` (Inria, non-commercial research use).

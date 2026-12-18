@@ -1,7 +1,7 @@
 # Module contract
 
 Every step of the pipeline is a **module**: one folder under `modules/<category>/<name>/`
-with a `module.toml` manifest and its scripts. The runner (`bin/gsp`, which runs `gsp-cli`)
+with a `module.toml` manifest and its scripts. The runner (`bin/loom`, which runs `loom-cli`)
 and the desktop app only ever read `module.toml` files and run entry scripts; they never need
 to know what is inside a module.
 
@@ -28,7 +28,7 @@ thresholds, topic names, extrinsics or masks outside `fusion/`).
 ## Local overlay
 
 `local/` (git-ignored) has the same layout as the repo and is read after it by the runner and
-GSP Studio:
+Sensorloom Studio:
 
 | Path | Read as |
 |---|---|
@@ -93,8 +93,8 @@ vram_mib = 8188        # the memory it is sized for
 
 `TORCH_CUDA_ARCH_LIST` (what CUDA extensions are compiled for) is set to the GPU's compute
 capability unless the environment, a module's `[env]` or `config/local.toml` sets it.
-`GSP_GPU="<name>, <MiB>, <compute cap>"` stands in for `nvidia-smi`, to see what another GPU
-would get (`GSP_GPU="NVIDIA GeForce RTX 3060, 12288, 8.6" bin/gsp doctor`).
+`LOOM_GPU="<name>, <MiB>, <compute cap>"` stands in for `nvidia-smi`, to see what another GPU
+would get (`LOOM_GPU="NVIDIA GeForce RTX 3060, 12288, 8.6" bin/loom doctor`).
 
 Overrides look like this:
 
@@ -126,8 +126,8 @@ which overrides both.
 
 ### Checking a machine
 
-`[check]` says what a module needs beyond its own files. `bin/gsp doctor` and
-GSP Studio's **Setup** tab check it on this machine:
+`[check]` says what a module needs beyond its own files. `bin/loom doctor` and
+Sensorloom Studio's **Setup** tab check it on this machine:
 
 ```toml
 [check]
@@ -148,47 +148,47 @@ All values are environment variables, so entries can be written in any language:
 
 | Variable | Meaning |
 |---|---|
-| `GSP_ROOT` | repo root |
-| `GSP_MODULE_DIR` | this module's folder |
-| `GSP_OUT` | this node's output folder (created if missing, not cleared; it is also the working directory) |
-| `GSP_IN_<NAME>` | path of input `<name>` (unset if an optional input is not wired) |
-| `GSP_P_<PARAM>` | param value; bools are `0`/`1`, lists are space-separated |
-| `GSP_PLATFORM`, `GSP_PROFILE` | selected module ids |
-| `GSP_PY_<RUNTIME>` | python executable of every runtime (e.g. `GSP_PY_GS`) |
-| `GSP_VENDOR` | `<repo>/vendor` |
-| `GSP_NODE` | pipeline node id (empty for a single `gsp run`) |
-| `PYTHONPATH` | starts with `<repo>/lib`, so `import gsp` / `import colmap_io` work |
+| `LOOM_ROOT` | repo root |
+| `LOOM_MODULE_DIR` | this module's folder |
+| `LOOM_OUT` | this node's output folder (created if missing, not cleared; it is also the working directory) |
+| `LOOM_IN_<NAME>` | path of input `<name>` (unset if an optional input is not wired) |
+| `LOOM_P_<PARAM>` | param value; bools are `0`/`1`, lists are space-separated |
+| `LOOM_PLATFORM`, `LOOM_PROFILE` | selected module ids |
+| `LOOM_PY_<RUNTIME>` | python executable of every runtime (e.g. `LOOM_PY_GS`) |
+| `LOOM_VENDOR` | `<repo>/vendor` |
+| `LOOM_NODE` | pipeline node id (empty for a single `loom run`) |
+| `PYTHONPATH` | starts with `<repo>/lib`, so `import loom` / `import colmap_io` work |
 | + `[env]` of platform and profile | e.g. `CUDA_HOME`, `TORCH_CUDA_ARCH_LIST` |
 
-An entry must write every declared (non-optional) output to `GSP_OUT/<path>` and exit 0, or
-exit non-zero. stdout/stderr go to `GSP_OUT/<entry>.log` and the console.
+An entry must write every declared (non-optional) output to `LOOM_OUT/<path>` and exit 0, or
+exit non-zero. stdout/stderr go to `LOOM_OUT/<entry>.log` and the console.
 
 ## Reporting to the runner
 
-An entry reports what it is doing by printing lines that start with `@gsp ` on stdout. They are
+An entry reports what it is doing by printing lines that start with `@loom ` on stdout. They are
 ordinary log lines too, so any language can emit them:
 
 | Line | Meaning |
 |---|---|
-| `@gsp stage <label>` | a new phase starts (`features`, `train`, `export`); resets progress |
-| `@gsp progress <done> <total> [label]` | progress within the current stage (`label` = unit, e.g. `images`) |
-| `@gsp metric <key> <value>` | a result worth showing without opening files (`psnr 27.4`, `registered 1200`) |
+| `@loom stage <label>` | a new phase starts (`features`, `train`, `export`); resets progress |
+| `@loom progress <done> <total> [label]` | progress within the current stage (`label` = unit, e.g. `images`) |
+| `@loom metric <key> <value>` | a result worth showing without opening files (`psnr 27.4`, `registered 1200`) |
 
-Helpers: `lib/gsp.py` (`gsp.stage()`, `gsp.progress()` throttled to 1 line/s, `gsp.metric()`,
-`gsp.track(iterable)`) and `lib/gsp.sh` (`gsp_stage`, `gsp_progress`, `gsp_metric`).
+Helpers: `lib/loom.py` (`loom.stage()`, `loom.progress()` throttled to 1 line/s, `loom.metric()`,
+`loom.track(iterable)`) and `lib/loom.sh` (`loom_stage`, `loom_progress`, `loom_metric`).
 
 For third-party tools that print their own progress (Inria's tqdm bar, COLMAP's
 `Processed file [i/n]`), the entry declares regexes instead of changing the tool:
 `progress = [{ regex = '...(?P<done>\d+)/(?P<total>\d+)', stage = "train" }]`. The runner
 strips ANSI colour codes, splits on `\r` as well as `\n` (so tqdm updates count as lines) and
-tries the patterns on every line that is not an `@gsp` line. `stage` is optional.
+tries the patterns on every line that is not an `@loom` line. `stage` is optional.
 
 Tools that draw nothing when stdout is not a terminal need a shim
 (`trainers/3dgut/progress_shim.py` hooks 3DGRUT's rich progress bar).
 
 ## Memory: fit, budgets, retry
 
-**Machine profile.** The first run on a machine writes `~/.config/gsp/machine.toml` (well under
+**Machine profile.** The first run on a machine writes `~/.config/sensorloom/machine.toml` (well under
 a second: `/proc/meminfo`, one `nvidia-smi` call, which OOM killer runs). It holds the totals and
 the learned **headroom**, the % of total RAM / VRAM kept free. Delete it to measure again.
 
@@ -205,24 +205,24 @@ fitted steps in a row both shrink by 2 points.
 
 | Variable | Meaning |
 |---|---|
-| `GSP_MEM_RAM_MB`, `GSP_MEM_VRAM_MB` | what the step may use now: free minus headroom (MiB) |
-| `GSP_MEM_HEADROOM_RAM`, `GSP_MEM_HEADROOM_VRAM` | current headroom (%) |
-| `GSP_ATTEMPT` | 1, 2, ... |
-| `GSP_RETRY_REASON` | `ram` / `vram` after an out-of-memory failure, else empty |
-| `GSP_PINNED` | params the user set (`--set`, GUI edits, reconstruction options), space separated |
+| `LOOM_MEM_RAM_MB`, `LOOM_MEM_VRAM_MB` | what the step may use now: free minus headroom (MiB) |
+| `LOOM_MEM_HEADROOM_RAM`, `LOOM_MEM_HEADROOM_VRAM` | current headroom (%) |
+| `LOOM_ATTEMPT` | 1, 2, ... |
+| `LOOM_RETRY_REASON` | `ram` / `vram` after an out-of-memory failure, else empty |
+| `LOOM_PINNED` | params the user set (`--set`, GUI edits, reconstruction options), space separated |
 
-It prints `@gsp need ram|vram <MiB>` (its estimate) and `@gsp set <param> <value>` (a param
-change for this attempt; the entry sees the new `GSP_P_*`), then exits 0 (non-zero = the step
+It prints `@loom need ram|vram <MiB>` (its estimate) and `@loom set <param> <value>` (a param
+change for this attempt; the entry sees the new `LOOM_P_*`), then exits 0 (non-zero = the step
 fails with its last line). It must be quick: estimate from sizes, never train. Helpers:
-`lib/gsp_fit.py`. The trainers step `max_width` down a fixed ladder (and Inria moves images to
+`lib/loom_fit.py`. The trainers step `max_width` down a fixed ladder (and Inria moves images to
 the CPU first); a VRAM retry of Inria also continues from its newest checkpoint. A param in
-`GSP_PINNED` is never changed: `gsp_fit.set_param` keeps it and logs what fit would have set
+`LOOM_PINNED` is never changed: `loom_fit.set_param` keeps it and logs what fit would have set
 (pin `max_width` to compare runs at one resolution, at your own risk of running out).
 
 **Retry.** A failed attempt counts as out of memory when the log shows a CUDA OOM (`vram`), a
 `MemoryError` / `bad_alloc` (`ram`), or the process was killed (exit 137/143) and the journal shows
 earlyoom / oom-kill / systemd-oomd acting (`ram`). Then the headroom grows, `fit` runs again with
-`GSP_RETRY_REASON`, and the entry runs again, up to `retries` times. Any other failure, and Stop,
+`LOOM_RETRY_REASON`, and the entry runs again, up to `retries` times. Any other failure, and Stop,
 never retry. Every attempt (exit code, `out_of`, params `fit` changed, budget / estimate / peaks) is
 in the status file's `attempts`; the settings that ran are reproducible from it.
 
@@ -231,7 +231,7 @@ its process group, VRAM = nvidia-smi per-process use. `metrics.peak_ram_mb` / `p
 
 ## Status, run record, stopping
 
-**`GSP_OUT/<entry>.status.json`** is written by the runner (not the entry) when the entry starts,
+**`LOOM_OUT/<entry>.status.json`** is written by the runner (not the entry) when the entry starts,
 on every stage/metric line, at most every 0.5 s on progress, and at the end. Written atomically
 (temp file + rename), so a reader never sees half a file.
 
@@ -261,12 +261,12 @@ the first one starts, so a configuration error fails at once instead of after tr
 
 **Stopping**: each entry runs in its own process group (session). To stop, send `SIGTERM` to the
 group (`killpg`), then `SIGKILL` after the entry's `stop_grace` (default 15 s). This reaches every
-child (colmap, torch dataloader workers). `bin/gsp` does this on Ctrl+C / SIGTERM, marks the entry
+child (colmap, torch dataloader workers). `bin/loom` does this on Ctrl+C / SIGTERM, marks the entry
 and the run `cancelled` and does not start further nodes. Entries need no special handling;
 they are expected to lose their partial output.
 
-**Exit codes** of `bin/gsp`: `0` ok, `1` an entry failed, `2` configuration error (nothing ran),
-`130` cancelled. `bin/gsp status [data/out/<run>]` prints a run's state from these files.
+**Exit codes** of `bin/loom`: `0` ok, `1` an entry failed, `2` configuration error (nothing ran),
+`130` cancelled. `bin/loom status [data/out/<run>]` prints a run's state from these files.
 
 ## Data types (what flows between nodes)
 
@@ -285,7 +285,7 @@ they are expected to lose their partial output.
 | `json` | one JSON file |
 | `tum_trajectory` | TUM text trajectory: `t x y z qx qy qz qw` per line |
 
-Before anything runs, the runner (and GSP Studio) checks each pipeline input against
+Before anything runs, the runner (and Sensorloom Studio) checks each pipeline input against
 its type: a `ros2bag` must be a folder with `metadata.yaml` or `.mcap`/`.db3`, a `video` a video file,
 `point_cloud`/`splat_ply` a `.ply`, a `tum_trajectory` text whose first data line has 8 numbers, etc.
 A mismatch is a configuration error (exit 2). Types without a rule only have to exist.
@@ -314,7 +314,7 @@ module id applies only when that module is selected:
 enabled are left unwired. An input may list alternatives, first enabled one wins:
 `inputs = { dataset = ["split.train", "sfm.dataset"] }`.
 
-**Menu.** A `[menu]` table places the pipeline in GSP Studio's New run pickers: **From** (the kind of
+**Menu.** A `[menu]` table places the pipeline in Sensorloom Studio's New run pickers: **From** (the kind of
 recording), **To** (what it makes), **Setup** (the camera or rig). A preset with a `[menu]` naming a
 `pipeline` is one more Setup of that pipeline. Without `[menu]` a pipeline is listed under From
 "Other". The runner ignores it.
@@ -350,7 +350,7 @@ set    = { train = { depth_weight = 1.0 } }     # node -> param -> value
 Trainers share option param names so one option fits all that support it: `exposure` (bool),
 `depth_weight` (float, needs `depths/` in the dataset, from `dataset.lidar_depth`), `pose_opt`
 (bool, gsplat), `freespace_weight` (float, gsplat and inria3dgs, needs `depths/`: opacity penalty on
-Gaussians in space the LiDAR rays passed through; the grid is built by `lib/gsp_freespace.py`). Depth
+Gaussians in space the LiDAR rays passed through; the grid is built by `lib/loom_freespace.py`). Depth
 and free space work for any capture whose point cloud is metric LiDAR in the cameras' frame (a fusion
 pipeline); a COLMAP sparse cloud is too thin to carve free space from. A `colmap_dataset` may carry `depths/<image without ext>.png` (uint16 inverse
 depth, `depths/depth_params.json` gives the scale; 0 = no depth), at any size.
@@ -359,6 +359,6 @@ A model trained with `exposure` carries `model/exposure.json` (`{image name: 3x4
 `img @ M[:, :3] + M[:, 3]`, before clamping). Render entries apply it (`render_exposure = borrow`,
 default): training views use their own transform, any other view interpolates one from the
 training views of the same slot (path with the capture-moment number taken out) at the nearest
-earlier and later moments. `lib/gsp_exposure.py` does the lookup for every trainer.
+earlier and later moments. `lib/loom_exposure.py` does the lookup for every trainer.
 
 Outputs land in `data/out/<run name>/<node id>/`.

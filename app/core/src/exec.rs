@@ -62,13 +62,13 @@ pub fn prepare_entry(
     let mut env = ctx.env.clone();
     let s = |p: &Path| p.to_string_lossy().into_owned();
     for (k, v) in [
-        ("GSP_ROOT", s(root)),
-        ("GSP_MODULE_DIR", s(&module.dir)),
-        ("GSP_OUT", s(out_dir)),
-        ("GSP_VENDOR", s(&root.join("vendor"))),
-        ("GSP_PLATFORM", ctx.platform.id.clone()),
-        ("GSP_PROFILE", ctx.profile.id.clone()),
-        ("GSP_NODE", node.unwrap_or("").to_string()),
+        ("LOOM_ROOT", s(root)),
+        ("LOOM_MODULE_DIR", s(&module.dir)),
+        ("LOOM_OUT", s(out_dir)),
+        ("LOOM_VENDOR", s(&root.join("vendor"))),
+        ("LOOM_PLATFORM", ctx.platform.id.clone()),
+        ("LOOM_PROFILE", ctx.profile.id.clone()),
+        ("LOOM_NODE", node.unwrap_or("").to_string()),
         ("PYTHONUNBUFFERED", "1".to_string()),
     ] {
         env.insert(k.into(), v);
@@ -76,14 +76,14 @@ pub fn prepare_entry(
     let pp: Vec<String> = [Some(s(&root.join("lib"))), env.get("PYTHONPATH").cloned()].into_iter().flatten().filter(|x| !x.is_empty()).collect();
     env.insert("PYTHONPATH".into(), pp.join(":"));
     for (k, rt) in &ctx.runtimes {
-        env.insert(format!("GSP_PY_{}", k.to_uppercase()), rt.python.clone());
+        env.insert(format!("LOOM_PY_{}", k.to_uppercase()), rt.python.clone());
     }
     let inputs: IndexMap<String, String> = inputs.iter().map(|(k, v)| (k.clone(), s(&resolve(v)))).collect();
     for (k, v) in &inputs {
-        env.insert(format!("GSP_IN_{}", k.to_uppercase()), v.clone());
+        env.insert(format!("LOOM_IN_{}", k.to_uppercase()), v.clone());
     }
     for (k, v) in &params {
-        env.insert(format!("GSP_P_{}", k.to_uppercase()), v.env_str());
+        env.insert(format!("LOOM_P_{}", k.to_uppercase()), v.env_str());
     }
     let script = module.dir.join(&entry.run);
     if !script.exists() {
@@ -171,11 +171,11 @@ impl Status {
         }
     }
 
-    /// One output line: `@gsp ...` protocol lines, then the entry's progress regexes.
+    /// One output line: `@loom ...` protocol lines, then the entry's progress regexes.
     pub fn feed(&mut self, line: &str, patterns: &[(regex::Regex, Option<String>)]) {
         let s = strip_ansi(line);
         let s = s.trim();
-        if let Some(rest) = s.strip_prefix("@gsp ") {
+        if let Some(rest) = s.strip_prefix("@loom ") {
             let (kind, rest) = rest.split_once(' ').unwrap_or((rest, ""));
             match kind {
                 "stage" => {
@@ -300,12 +300,12 @@ pub fn execute(job: &Job, cancel: &AtomicBool, echo: bool) -> std::result::Resul
         if let (Some(fc), Some(m)) = (&job.fit_cmd, &machine) {
             let (bram, bvram) = m.budget();
             for (k, v) in [
-                ("GSP_MEM_RAM_MB", bram.to_string()),
-                ("GSP_MEM_VRAM_MB", bvram.to_string()),
-                ("GSP_MEM_HEADROOM_RAM", format!("{:.0}", m.headroom_ram)),
-                ("GSP_MEM_HEADROOM_VRAM", format!("{:.0}", m.headroom_vram)),
-                ("GSP_ATTEMPT", attempt_no.to_string()),
-                ("GSP_RETRY_REASON", reason.clone()),
+                ("LOOM_MEM_RAM_MB", bram.to_string()),
+                ("LOOM_MEM_VRAM_MB", bvram.to_string()),
+                ("LOOM_MEM_HEADROOM_RAM", format!("{:.0}", m.headroom_ram)),
+                ("LOOM_MEM_HEADROOM_VRAM", format!("{:.0}", m.headroom_vram)),
+                ("LOOM_ATTEMPT", attempt_no.to_string()),
+                ("LOOM_RETRY_REASON", reason.clone()),
             ] {
                 env.insert(k.into(), v);
             }
@@ -320,7 +320,7 @@ pub fn execute(job: &Job, cancel: &AtomicBool, echo: bool) -> std::result::Resul
             let text = format!("{}{}", String::from_utf8_lossy(&fit_out.stdout), String::from_utf8_lossy(&fit_out.stderr));
             let _ = writeln!(
                 log,
-                "--- gsp fit (attempt {attempt_no}{}): budget RAM {bram} MiB, VRAM {bvram} MiB",
+                "--- loom fit (attempt {attempt_no}{}): budget RAM {bram} MiB, VRAM {bvram} MiB",
                 if reason.is_empty() { String::new() } else { format!(", after {reason} ran out") }
             );
             for line in text.lines() {
@@ -330,16 +330,16 @@ pub fn execute(job: &Job, cancel: &AtomicBool, echo: bool) -> std::result::Resul
                 }
                 let l = strip_ansi(line);
                 let l = l.trim();
-                if let Some(r) = l.strip_prefix("@gsp set ") {
+                if let Some(r) = l.strip_prefix("@loom set ") {
                     if let Some((k, v)) = r.trim().split_once(' ') {
-                        let key = format!("GSP_P_{}", k.to_uppercase());
+                        let key = format!("LOOM_P_{}", k.to_uppercase());
                         let before = env.get(&key).cloned().unwrap_or_default();
                         if before != v.trim() {
                             changes.insert(k.to_string(), format!("{before}→{}", v.trim()));
                             env.insert(key, v.trim().to_string());
                         }
                     }
-                } else if let Some(r) = l.strip_prefix("@gsp need ") {
+                } else if let Some(r) = l.strip_prefix("@loom need ") {
                     if let Some((res, mb)) = r.trim().split_once(' ') {
                         if let Ok(x) = mb.trim().parse::<i64>() {
                             mem.insert(format!("need_{res}_mb"), json!(x));
@@ -354,9 +354,9 @@ pub fn execute(job: &Job, cancel: &AtomicBool, echo: bool) -> std::result::Resul
             }
             if !changes.is_empty() {
                 let summary: Vec<String> = changes.iter().map(|(k, v)| format!("{k} {v}")).collect();
-                let _ = writeln!(log, "gsp: fit set {}", summary.join(", "));
+                let _ = writeln!(log, "loom: fit set {}", summary.join(", "));
                 if echo {
-                    println!("gsp: fit set {}", summary.join(", "));
+                    println!("loom: fit set {}", summary.join(", "));
                 }
             }
         }
@@ -390,7 +390,7 @@ pub fn execute(job: &Job, cancel: &AtomicBool, echo: bool) -> std::result::Resul
                     m.learn_fail(res);
                 }
                 let msg = format!(
-                    "gsp: {mid}:{name} ran out of {} (exit {}); headroom now RAM {:.0}% / VRAM {:.0}%, retrying (attempt {}/{max_attempts})",
+                    "loom: {mid}:{name} ran out of {} (exit {}); headroom now RAM {:.0}% / VRAM {:.0}%, retrying (attempt {}/{max_attempts})",
                     res.to_uppercase(),
                     a.rc,
                     machine.as_ref().map(|m| m.headroom_ram).unwrap_or(0.0),
@@ -548,7 +548,7 @@ fn run_process(
         if cancel.load(Ordering::SeqCst) {
             match term_at {
                 None => {
-                    eprintln!("\ngsp: stopping {mid}:{name} (SIGKILL in {} s)", grace.as_secs_f64());
+                    eprintln!("\nloom: stopping {mid}:{name} (SIGKILL in {} s)", grace.as_secs_f64());
                     // SAFETY: plain syscall on the entry's own process group.
                     unsafe { libc::killpg(pid, libc::SIGTERM) };
                     term_at = Some(Instant::now());

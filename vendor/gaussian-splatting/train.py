@@ -63,9 +63,9 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     use_sparse_adam = opt.optimizer_type == "sparse_adam" and SPARSE_ADAM_AVAILABLE 
     depth_l1_weight = get_expon_lr_func(opt.depth_l1_weight_init, opt.depth_l1_weight_final, max_steps=opt.iterations)
     freespace = None
-    if FREESPACE_GRID:                             # gsp patch: LiDAR free space (lib/gsp_freespace.py)
-        sys.path.insert(0, os.path.join(os.environ['GSP_ROOT'], 'lib'))
-        from gsp_freespace import FreeSpace
+    if FREESPACE_GRID:                             # loom patch: LiDAR free space (lib/loom_freespace.py)
+        sys.path.insert(0, os.path.join(os.environ['LOOM_ROOT'], 'lib'))
+        from loom_freespace import FreeSpace
         freespace = FreeSpace.load(FREESPACE_GRID)
         print(f"free-space penalty {FREESPACE_W}: {freespace.free.float().mean().item():.1%} of the grid free")
 
@@ -145,7 +145,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         else:
             Ll1depth = 0
 
-        if freespace is not None:                  # gsp patch: opacity of drawn Gaussians centred in free space
+        if freespace is not None:                  # loom patch: opacity of drawn Gaussians centred in free space
             ghost = (radii > 0) & freespace.lookup(gaussians.get_xyz.detach())
             loss = loss + FREESPACE_W * gaussians.get_opacity[ghost].sum()
 
@@ -185,7 +185,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
 
             # Optimizer step
             if iteration < opt.iterations:
-                if gaussians._exposure.grad is not None:   # gsp patch: sparse step, then anchor the mean
+                if gaussians._exposure.grad is not None:   # loom patch: sparse step, then anchor the mean
                     gaussians._exposure.grad = gaussians._exposure.grad.to_sparse(1)
                     gaussians.exposure_optimizer.step()
                     with torch.no_grad():                  # mean exposure = identity: keeps the scene's own colours
@@ -281,7 +281,7 @@ if __name__ == "__main__":
     parser.add_argument('--disable_viewer', action='store_true', default=False)
     parser.add_argument("--checkpoint_iterations", nargs="+", type=int, default=[])
     parser.add_argument("--start_checkpoint", type=str, default = None)
-    parser.add_argument("--freespace_grid", type=str, default = "")      # gsp patch
+    parser.add_argument("--freespace_grid", type=str, default = "")      # loom patch
     parser.add_argument("--freespace_weight", type=float, default = 0.0)
     args = parser.parse_args(sys.argv[1:])
     args.save_iterations.append(args.iterations)

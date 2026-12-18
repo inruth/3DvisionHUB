@@ -10,18 +10,18 @@ import json
 import os
 import shutil
 import sys
-import gsp
+import loom
 import numpy as np
 import cv2
 import torch
 
 E = os.environ
-sys.path.insert(0, os.path.join(E['GSP_ROOT'], 'lib'))
+sys.path.insert(0, os.path.join(E['LOOM_ROOT'], 'lib'))
 from colmap_io import read_model, pinhole, world_to_cam, read_ply_points
 
 SCALE = 4.0  # inverse depth up to 4 (z >= 0.25 m) fits in uint16
-SRC, OUT = E['GSP_IN_DATASET'], os.path.join(E['GSP_OUT'], 'dataset')
-DS, RATIO, ZMIN = int(E['GSP_P_DOWNSCALE']), float(E['GSP_P_OCCLUSION_RATIO']), float(E['GSP_P_MIN_DEPTH'])
+SRC, OUT = E['LOOM_IN_DATASET'], os.path.join(E['LOOM_OUT'], 'dataset')
+DS, RATIO, ZMIN = int(E['LOOM_P_DOWNSCALE']), float(E['LOOM_P_OCCLUSION_RATIO']), float(E['LOOM_P_MIN_DEPTH'])
 
 shutil.rmtree(OUT, ignore_errors=True)
 os.makedirs(os.path.join(OUT, 'depths'))
@@ -30,15 +30,15 @@ for d in ('images', 'masks', 'sparse'):
         os.symlink(os.path.realpath(os.path.join(SRC, d)), os.path.join(OUT, d))
 json.dump({'scale': SCALE, 'offset': 0.0, 'encoding': 'uint16 png, inverse depth / scale * 65536'}, open(os.path.join(OUT, 'depths/depth_params.json'), 'w'))
 
-gsp.stage('load')
-xyz, _ = read_ply_points(E['GSP_IN_POINTS'])
+loom.stage('load')
+xyz, _ = read_ply_points(E['LOOM_IN_POINTS'])
 P = torch.tensor(np.asarray(xyz), dtype=torch.float32, device='cuda')
 cams, imgs, _ = read_model(os.path.join(SRC, 'sparse/0'))
 print(f'{len(P):,} points, {len(imgs)} images, z-buffer at 1/{DS}')
 
-gsp.stage('project')
+loom.stage('project')
 cover = []
-for im in gsp.track(sorted(imgs, key=lambda x: x['name']), label='images'):
+for im in loom.track(sorted(imgs, key=lambda x: x['name']), label='images'):
     c = cams[im['camera_id']]
     W, H = c['width'], c['height']
     fx, fy, cx, cy = pinhole(c)
@@ -67,5 +67,5 @@ for im in gsp.track(sorted(imgs, key=lambda x: x['name']), label='images'):
     cv2.imwrite(dst, q)
     cover.append(float((q > 0).mean()))
 
-gsp.metric('depth_coverage', round(float(np.mean(cover)), 3))
+loom.metric('depth_coverage', round(float(np.mean(cover)), 3))
 print(f'depth on {np.mean(cover):.1%} of pixels on average (min {min(cover):.1%}) -> {OUT}/depths')

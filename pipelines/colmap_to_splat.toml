@@ -1,11 +1,11 @@
 # Photos with known camera poses (a COLMAP model) -> 3DGS / 3DGUT splat. No SfM step, so this is
 # the quickest way to a splat; the sample dataset (scripts/get-sample.sh) is made for it.
-#   bin/gsp pipeline pipelines/colmap_to_splat.toml --input dataset=data/in/sample-tree \
+#   bin/loom pipeline pipelines/colmap_to_splat.toml --input dataset=data/in/sample-tree \
 #       [--select trainers=gsplat] [--enable split --enable render --enable eval]
 name        = "COLMAP dataset to splat"
 description = "Photos with camera poses already solved (images/ + sparse/0), one trainer."
 
-[menu]                   # GSP Studio New run: From -> To -> Setup
+[menu]                   # Sensorloom Studio New run: From -> To -> Setup
 from  = "Photos with camera poses (COLMAP)"
 to    = "Splat"
 setup = "Any COLMAP model"

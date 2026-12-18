@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds GSP Studio and packages a complete release: the repo at HEAD plus the binaries.
-#   app/dist/gsp-studio-<version>-linux-<arch>.tar.gz  (+ .sha256)
-# Unpacked, it is a normal checkout (modules, pipelines, setup.sh, docs) with bin/gsp-studio and
-# bin/gsp-cli next to bin/gsp, so the app finds everything without GSP_ROOT or a separate clone.
+# Builds Sensorloom Studio and packages a complete release: the repo at HEAD plus the binaries.
+#   app/dist/sensorloom-<version>-linux-<arch>.tar.gz  (+ .sha256)
+# Unpacked, it is a normal checkout (modules, pipelines, setup.sh, docs) with bin/loom-studio and
+# bin/loom-cli next to bin/loom, so the app finds everything without LOOM_ROOT or a separate clone.
 # The version comes from [workspace.package] in app/Cargo.toml; the tag is v<version>.
 # GitHub Actions (.github/workflows/release.yml) runs this on Ubuntu 22.04 for every v* tag.
 #
@@ -29,7 +29,7 @@ version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' "
 [ -n "$version" ] || { echo "no version in [workspace.package] of app/Cargo.toml" >&2; exit 1; }
 vtag="v$version"
 arch="$(uname -m)"
-name="gsp-studio-$version-linux-$arch"
+name="sensorloom-$version-linux-$arch"
 
 cd "$root"
 dirty=""
@@ -52,8 +52,8 @@ rm -rf "$stage" "$dist/$name.tar.gz" "$dist/$name.tar.gz.sha256"
 mkdir -p "$stage"
 # the repo as committed (git-ignored files such as local/, config/local.toml, data/ stay out)
 git -C "$root" archive HEAD | tar -x -C "$stage"
-install -m 755 target/release/gsp-studio target/release/gsp-cli "$stage/bin/"
-strip "$stage/bin/gsp-studio" "$stage/bin/gsp-cli" 2>/dev/null || true
+install -m 755 target/release/loom-studio target/release/loom-cli "$stage/bin/"
+strip "$stage/bin/loom-studio" "$stage/bin/loom-cli" 2>/dev/null || true
 {
   echo "$version"
   echo "commit $commit$dirty"
@@ -61,14 +61,14 @@ strip "$stage/bin/gsp-studio" "$stage/bin/gsp-cli" 2>/dev/null || true
   echo "rustc $(rustc --version | cut -d' ' -f2)"
 } > "$stage/VERSION"
 cat > "$stage/RELEASE.txt" <<EOF
-GSP Studio $version ($name)
+Sensorloom Studio $version ($name)
 
-The 3dgs-pipeline repo at $vtag with prebuilt binaries: bin/gsp-studio (desktop app) and
-bin/gsp-cli (the runner, which bin/gsp runs). No Rust needed.
+Sensorloom at $vtag with prebuilt binaries: bin/loom-studio (desktop app) and
+bin/loom-cli (the runner, which bin/loom runs). No Rust needed.
 
   ./setup.sh                      Python environments (needs an NVIDIA GPU, CUDA 13, uv)
-  bin/gsp doctor                  what is still missing
-  bin/gsp-studio                  start the app
+  bin/loom doctor                  what is still missing
+  bin/loom-studio                  start the app
   app/desktop/install.sh          add it to the app menu and the Desktop
 
 Linux $arch; needs glibc $(ldd --version 2>/dev/null | head -1 | sed 's/.* //') or newer and an X11 or Wayland desktop.
@@ -79,7 +79,7 @@ tar -C "$dist" --owner=0 --group=0 --numeric-owner -czf "$dist/$name.tar.gz" "$n
 (cd "$dist" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 
 if [ "$tag" = 1 ]; then
-  git -C "$root" tag -a "$vtag" -m "GSP Studio $version"
+  git -C "$root" tag -a "$vtag" -m "Sensorloom Studio $version"
   echo "tagged $vtag on ${commit:0:7} (not pushed: git push origin $vtag)"
 fi
 echo "release: $dist/$name.tar.gz"

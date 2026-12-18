@@ -2,9 +2,9 @@
 use crate::style::{self, state_text, GRAY, GREEN, ORANGE, RED};
 use crate::{rel, Shared};
 use eframe::egui::{self, RichText};
-use gsp_core::plan::Request;
-use gsp_core::runs::{self, RunDetail, RunSummary};
 use indexmap::IndexMap;
+use loom_core::plan::Request;
+use loom_core::runs::{self, RunDetail, RunSummary};
 use serde_json::Value as J;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -139,7 +139,7 @@ impl RunsView {
         self.runs.iter().any(|r| r.state == "running") || self.detail.as_ref().is_some_and(|d| d.state == "running")
     }
 
-    /// Open Compare with these run folders ticked (gsp-studio --compare ...).
+    /// Open Compare with these run folders ticked (loom-studio --compare ...).
     pub fn start_compare(&mut self, dirs: Vec<PathBuf>) {
         self.compare_mode = true;
         self.compare = dirs;
@@ -449,7 +449,7 @@ impl RunsView {
             row("time", format!("{}  to  {}   ({dur})", started.replace('T', " "), finished.unwrap_or("…").replace('T', " ")));
             row(
                 "runner",
-                format!("{} pid {} on {}", s(rec, "runner").if_empty("gsp"), rec.get("pid").map(|p| p.to_string()).unwrap_or_default(), s(rec, "host")),
+                format!("{} pid {} on {}", s(rec, "runner").if_empty("loom"), rec.get("pid").map(|p| p.to_string()).unwrap_or_default(), s(rec, "host")),
             );
         });
         ui.add_space(4.0);

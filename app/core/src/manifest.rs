@@ -300,7 +300,7 @@ pub struct PipeOption {
     pub set: Vec<(String, String, String)>,
 }
 
-/// Where a pipeline (or a preset) sits in GSP Studio's New run pickers (`[menu]`):
+/// Where a pipeline (or a preset) sits in Sensorloom Studio's New run pickers (`[menu]`):
 /// From (the kind of recording) -> To (what it makes) -> Setup (the camera / rig).
 #[derive(Debug, Clone, Default)]
 pub struct Menu {

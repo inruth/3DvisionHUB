@@ -1,6 +1,6 @@
 //! Machine profile and memory budgets (docs/MODULES.md, "Memory: fit, budgets, retry").
 //!
-//! `~/.config/gsp/machine.toml` is written once (well under a second: /proc/meminfo, one
+//! `~/.config/sensorloom/machine.toml` is written once (well under a second: /proc/meminfo, one
 //! nvidia-smi call, which OOM killer runs) and then only updated when the learned headroom
 //! changes. A budget is "free now minus headroom % of the total"; the headroom grows after an
 //! out-of-memory failure and shrinks slowly after successful runs.
@@ -41,7 +41,14 @@ pub struct Machine {
 pub fn path() -> PathBuf {
     let base =
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
-    base.join("gsp/machine.toml")
+    let p = base.join("sensorloom/machine.toml");
+    // the profile of the app's earlier name (gsp) carries over: headroom learned from past runs
+    let old = base.join("gsp/machine.toml");
+    if !p.exists() && old.exists() {
+        let _ = std::fs::create_dir_all(base.join("sensorloom"));
+        let _ = std::fs::copy(&old, &p);
+    }
+    p
 }
 
 /// (total, available) MiB from /proc/meminfo, and swap total.
@@ -131,7 +138,7 @@ impl Machine {
 
     pub fn save(&self) {
         let body = format!(
-            "# GSP machine profile: measured once, headroom learned from runs (docs/MODULES.md, \"Memory\").\n\
+            "# Sensorloom machine profile: measured once, headroom learned from runs (docs/MODULES.md, \"Memory\").\n\
              # Delete this file to measure again.\n\n\
              [machine]\ncreated = {:?}\ngpu = {:?}\nvram_mib = {}\nram_mib = {}\nswap_mib = {}\ndesktop_vram_mib = {}\noom_killer = {:?}\n\n\
              [headroom]   # % of the total kept free; budget = free now - headroom\nram_pct = {:.1}\nvram_pct = {:.1}\n\n\

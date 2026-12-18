@@ -118,7 +118,7 @@ def dataset_cameras(dataset):
 
 
 if __name__ == '__main__':
-    # python gsp_freespace.py <dataset with depths/> <points.ply> <out.pt> [voxel margin min_hits]
+    # python loom_freespace.py <dataset with depths/> <points.ply> <out.pt> [voxel margin min_hits]
     # (trainers without the grid in their own process, e.g. Inria: built once before training)
     import sys
 

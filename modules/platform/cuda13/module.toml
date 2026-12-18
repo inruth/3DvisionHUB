@@ -6,7 +6,7 @@ select      = "one"
 description = "CUDA 13.x toolkit and the Python runtimes whose torch / rasterizer wheels were built against cu130."
 
 # Exported before every entry, in this order (later lines may use earlier ones).
-[check]                  # what `gsp doctor` and GSP Studio's Setup screen verify
+[check]                  # what `loom doctor` and Sensorloom Studio's Setup screen verify
 tools   = ["nvidia-smi", "nvcc"]
 imports = { gs = ["torch"] }
 hint    = "NVIDIA driver + CUDA 13 toolkit (CUDA_HOME, default /usr/local/cuda-13.1), then ./setup.sh for the gs venv."

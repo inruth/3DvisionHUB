@@ -5,13 +5,13 @@ import re
 import shutil
 import sys
 
-sys.path.insert(0, os.path.join(os.environ['GSP_ROOT'], 'lib'))
+sys.path.insert(0, os.path.join(os.environ['LOOM_ROOT'], 'lib'))
 from colmap_io import read_model, write_text_model, link_tree
 
 E = os.environ
-SRC, OUT = E['GSP_IN_DATASET'], E['GSP_OUT']
-every, rx = int(E['GSP_P_EVERY']), re.compile(E['GSP_P_GROUP_REGEX'])
-test_rx = re.compile(E['GSP_P_TEST_REGEX']) if E.get('GSP_P_TEST_REGEX') else None
+SRC, OUT = E['LOOM_IN_DATASET'], E['LOOM_OUT']
+every, rx = int(E['LOOM_P_EVERY']), re.compile(E['LOOM_P_GROUP_REGEX'])
+test_rx = re.compile(E['LOOM_P_TEST_REGEX']) if E.get('LOOM_P_TEST_REGEX') else None
 cams, imgs, pts = read_model(os.path.join(SRC, 'sparse/0'))
 
 

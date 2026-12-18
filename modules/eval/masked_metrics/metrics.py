@@ -9,17 +9,17 @@ runs on the GPU.
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
-import gsp
+import loom
 import numpy as np
 import cv2
 import torch
 from torchmetrics.functional.image import structural_similarity_index_measure as ssim_fn
 
 E = os.environ
-REN, TEST, OUT = E['GSP_IN_RENDERS'], E['GSP_IN_TEST'], E['GSP_OUT']
-MAX_W = int(E['GSP_P_MAX_WIDTH'])
+REN, TEST, OUT = E['LOOM_IN_RENDERS'], E['LOOM_IN_TEST'], E['LOOM_OUT']
+MAX_W = int(E['LOOM_P_MAX_WIDTH'])
 lp = None
-if E['GSP_P_LPIPS'] == '1':
+if E['LOOM_P_LPIPS'] == '1':
     from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 
     lp = LearnedPerceptualImagePatchSimilarity(net_type='vgg', normalize=True).cuda().net.eval()
@@ -77,7 +77,7 @@ with ThreadPoolExecutor(4) as pool:  # reads ahead while the GPU works
         item = pending.pop(0).result()
         if k + AHEAD < len(files):
             pending.append(pool.submit(load, files[k + AHEAD]))
-        gsp.progress(len(rows), len(files), 'images')
+        loom.progress(len(rows), len(files), 'images')
         rows.append(score(*item))
 
 
@@ -104,7 +104,7 @@ json.dump(rows, open(os.path.join(OUT, 'per_view.json'), 'w'), indent=1)
 json.dump({'renders': REN, 'test': TEST, **summary}, open(os.path.join(OUT, 'summary.json'), 'w'), indent=1)
 for k in ('n', 'psnr', 'psnr_p5', 'psnr_cc', 'ssim', 'lpips'):
     if k in summary['all']:
-        gsp.metric(k, round(summary['all'][k], 4))
+        loom.metric(k, round(summary['all'][k], 4))
 print(f'{"group":<10}{"n":>6}{"PSNR":>8}{"p5":>7}{"min":>7}{"PSNRcc":>8}{"SSIM":>8}{"LPIPS":>8}')
 for k, s in summary.items():
     print(

@@ -17,10 +17,10 @@ cp docs/templates/pipelines/myrig.toml local/pipelines/myrig.toml
 3. Check the wiring without running anything:
 
    ```bash
-   bin/gsp pipeline local/pipelines/myrig.toml --input bag=data/in/<your bag> --dry-run
+   bin/loom pipeline local/pipelines/myrig.toml --input bag=data/in/<your bag> --dry-run
    ```
 
-4. Run it, or pick "My rig" in GSP Studio (New run, From "LiDAR + IMU + camera bag").
+4. Run it, or pick "My rig" in Sensorloom Studio (New run, From "LiDAR + IMU + camera bag").
 
 A fusion module can have several entries (fix the bag, run LIO, mask the rig, export views...);
 each becomes a pipeline node with `slot = "fusion"` and `entry = "<name>"`. See

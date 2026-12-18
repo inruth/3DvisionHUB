@@ -1,10 +1,10 @@
 # Template pipeline for your own rig: fusion.myrig -> hold-out split -> splat -> render -> eval.
 # Copy to local/pipelines/myrig.toml, then:
-#   bin/gsp pipeline local/pipelines/myrig.toml --input bag=data/in/<your bag> [--enable depth]
+#   bin/loom pipeline local/pipelines/myrig.toml --input bag=data/in/<your bag> [--enable depth]
 name        = "My rig"
 description = "Posed images and a point cloud from fusion.myrig, one trainer, masked eval."
 
-[menu]                   # GSP Studio New run: From -> To -> Setup
+[menu]                   # Sensorloom Studio New run: From -> To -> Setup
 from  = "LiDAR + IMU + camera bag"
 to    = "Splat"
 setup = "My rig"

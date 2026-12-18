@@ -1,6 +1,6 @@
 # GoPro in Linear lens mode (distortion already removed in camera).
 
-[menu]                   # a Setup under From "Video file" in GSP Studio
+[menu]                   # a Setup under From "Video file" in Sensorloom Studio
 from     = "Video file"
 setup    = "GoPro, Linear lens"
 pipeline = "video_to_splat"

@@ -7,15 +7,15 @@ Writes masks/<image>.png (255 = use, 0 = ignore) for every image; an existing ma
 import json
 import os
 import shutil
-import gsp
+import loom
 import numpy as np
 import cv2
 import torch
 from torchvision.models.detection import maskrcnn_resnet50_fpn_v2, MaskRCNN_ResNet50_FPN_V2_Weights
 
 E = os.environ
-SRC, OUT = E['GSP_IN_DATASET'], os.path.join(E['GSP_OUT'], 'dataset')
-SCORE, DIL, MAXS = float(E['GSP_P_SCORE']), int(E['GSP_P_DILATE_PX']), int(E['GSP_P_MAX_SIDE'])
+SRC, OUT = E['LOOM_IN_DATASET'], os.path.join(E['LOOM_OUT'], 'dataset')
+SCORE, DIL, MAXS = float(E['LOOM_P_SCORE']), int(E['LOOM_P_DILATE_PX']), int(E['LOOM_P_MAX_SIDE'])
 PERSON = 1  # COCO label
 
 shutil.rmtree(OUT, ignore_errors=True)
@@ -25,14 +25,14 @@ for d in ('images', 'sparse'):
 img_root, msk_src = os.path.join(SRC, 'images'), os.path.join(SRC, 'masks')
 names = sorted(os.path.relpath(os.path.join(r, f), img_root) for r, _, fs in os.walk(img_root, followlinks=True) for f in fs)
 
-gsp.stage('load model')
+loom.stage('load model')
 model = maskrcnn_resnet50_fpn_v2(weights=MaskRCNN_ResNet50_FPN_V2_Weights.COCO_V1).cuda().eval().half()
 kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * DIL + 1, 2 * DIL + 1)) if DIL > 0 else None
 
-gsp.stage('detect')
+loom.stage('detect')
 stats, hit = {}, 0
 with torch.no_grad():
-    for n in gsp.track(names, label='images'):
+    for n in loom.track(names, label='images'):
         img = cv2.imread(os.path.join(img_root, n), cv2.IMREAD_COLOR)
         h, w = img.shape[:2]
         s = min(1.0, MAXS / max(h, w)) if MAXS else 1.0
@@ -57,7 +57,7 @@ with torch.no_grad():
             hit += 1
             stats[n] = round(frac, 4)
 
-json.dump(stats, open(os.path.join(E['GSP_OUT'], 'people.json'), 'w'), indent=1)
-gsp.metric('images_with_people', hit)
+json.dump(stats, open(os.path.join(E['LOOM_OUT'], 'people.json'), 'w'), indent=1)
+loom.metric('images_with_people', hit)
 top = sorted(stats.items(), key=lambda kv: -kv[1])[:5]
 print(f'{hit}/{len(names)} images had people; largest: ' + ', '.join(f'{k} {v:.1%}' for k, v in top))

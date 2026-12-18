@@ -24,22 +24,22 @@ import json
 import math
 import os
 import sys
-import gsp
+import loom
 import numpy as np
 import torch
 import cv2
 import torch.nn.functional as F
 
 E = os.environ
-sys.path.insert(0, os.path.join(E['GSP_ROOT'], 'lib'))
+sys.path.insert(0, os.path.join(E['LOOM_ROOT'], 'lib'))
 from colmap_io import read_model, read_ply_points, pinhole, world_to_cam
 from plyfile import PlyData
 from scipy.spatial import cKDTree
 from gsplat import rasterization
 
-P = lambda k: E[f'GSP_P_{k.upper()}']
+P = lambda k: E[f'LOOM_P_{k.upper()}']
 dev = 'cuda'
-TEST, OUT = E['GSP_IN_TEST'], E['GSP_OUT']
+TEST, OUT = E['LOOM_IN_TEST'], E['LOOM_OUT']
 RW, GM, NPREV = int(P('width')), float(P('ghost_margin')), int(P('previews'))
 CLEAR, MINCOV = float(P('min_clearance')), float(P('min_coverage'))
 GAP_R, GAP_WIN = float(P('gap_ratio')), int(P('gap_window')) | 1
@@ -70,13 +70,13 @@ def load_splat(path):
     )
 
 
-gsp.stage('load')
-splats = [('', load_splat(E['GSP_IN_SPLAT']))]
-if E.get('GSP_IN_CLEANED'):
-    splats.append(('clean_', load_splat(E['GSP_IN_CLEANED'])))
+loom.stage('load')
+splats = [('', load_splat(E['LOOM_IN_SPLAT']))]
+if E.get('LOOM_IN_CLEANED'):
+    splats.append(('clean_', load_splat(E['LOOM_IN_CLEANED'])))
 
 # ---- map
-pm = read_ply_points(E['GSP_IN_MAP'])[0]
+pm = read_ply_points(E['LOOM_IN_MAP'])[0]
 Pm, tree = T(pm), cKDTree(pm)
 print(f'{len(pm):,} map points')
 
@@ -112,8 +112,8 @@ imgs = sorted(imgs, key=lambda x: x['name'])[:: int(P('every'))]
 os.makedirs(os.path.join(OUT, 'previews'), exist_ok=True)
 prev_every = max(1, len(imgs) // NPREV) if NPREV else 0
 rows, skipped = [], {n: 0 for n, _ in offsets}
-gsp.stage('score')
-for vi, im in enumerate(gsp.track(imgs, label='views')):
+loom.stage('score')
+for vi, im in enumerate(loom.track(imgs, label='views')):
     c = cams[im['camera_id']]
     s = RW / c['width']
     W, H = RW, round(c['height'] * s)
@@ -207,13 +207,13 @@ for tag, _ in splats:
     for grp in ('on', 'off'):
         for k in ('psnr', 'psnr_cc', 'ghost', 'sharp'):
             if k in sm[grp]:
-                gsp.metric(f'{tag}{grp}_{k}', round(sm[grp][k], 4))
+                loom.metric(f'{tag}{grp}_{k}', round(sm[grp][k], 4))
     table += [(f'{tag}{n}', s) for n, s in sm.items()]
 json.dump(rows, open(os.path.join(OUT, 'per_view.json'), 'w'), indent=1)
 json.dump(
     {
-        'splat': E['GSP_IN_SPLAT'],
-        'cleaned': E.get('GSP_IN_CLEANED'),
+        'splat': E['LOOM_IN_SPLAT'],
+        'cleaned': E.get('LOOM_IN_CLEANED'),
         'test': TEST,
         'skipped': skipped,
         **summary['trained'],

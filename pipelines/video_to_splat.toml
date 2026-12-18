@@ -1,10 +1,10 @@
 # Any video -> COLMAP -> 3DGS / 3DGUT splat.
-#   bin/gsp pipeline pipelines/video_to_splat.toml --input video=data/in/clip.mp4 \
+#   bin/loom pipeline pipelines/video_to_splat.toml --input video=data/in/clip.mp4 \
 #       [--preset gopro-wide] [--select trainers=3dgut] [--profile rtx4090] [--enable split --enable render --enable eval]
 name        = "Video to splat"
 description = "Frames from a video file, COLMAP poses, one trainer."
 
-[menu]                   # GSP Studio New run: From -> To -> Setup
+[menu]                   # Sensorloom Studio New run: From -> To -> Setup
 from  = "Video file"
 to    = "Splat"
 setup = "Generic (any camera)"

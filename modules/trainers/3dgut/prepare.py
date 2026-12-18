@@ -47,4 +47,4 @@ def prepare(src, work, max_width=0, factor=None):
 
 
 if __name__ == '__main__':
-    print(prepare(os.environ['GSP_IN_DATASET'], sys.argv[1], int(os.environ['GSP_P_MAX_WIDTH'])))
+    print(prepare(os.environ['LOOM_IN_DATASET'], sys.argv[1], int(os.environ['LOOM_P_MAX_WIDTH'])))
