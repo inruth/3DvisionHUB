@@ -3,6 +3,13 @@
 Notable changes per release. Versions follow `app/Cargo.toml`; downloads are on the
 [Releases](https://github.com/inruth/3DvisionHUB/releases) page.
 
+## Unreleased
+
+- Python tests in `tests/` (no GPU needed): COLMAP model I/O, hold-out split, fit helpers, failure
+  classification, runner progress lines.
+- Code style: Rust formatted with `cargo fmt` (`app/rustfmt.toml`), Python linted and formatted
+  with ruff (`ruff.toml`). CI checks formatting, lint and the Python tests.
+
 ## 0.5.0 (2026-12-18)
 
 - `slam.loop2d`: loop matching only tries submap pairs close enough to match and correlates only

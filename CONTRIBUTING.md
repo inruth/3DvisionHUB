@@ -43,10 +43,13 @@ belong in this repository.
 ## Checks to run
 
 ```bash
-cd app && cargo test --workspace && cargo clippy --workspace && cd ..
+cd app && cargo fmt --all && cargo test --workspace && cargo clippy --workspace && cd ..
+uvx ruff@0.14.0 check && uvx ruff@0.14.0 format         # Python lint and formatting (settings in ruff.toml)
+uv run --no-project --python 3.11 --with-requirements tests/requirements.txt python -m pytest -q tests
 ```
 
-CI also checks that `bin/gsp` and `gsp-cli` print the same plan for every pipeline. If you change
+The Python tests in `tests/` need no GPU; add one when you change code in `lib/` or a module
+step that runs without a GPU. CI runs all of the above, and also checks that `bin/gsp` and `gsp-cli` print the same plan for every pipeline. If you change
 how the runner plans, resolves params or picks modules, change both runners and run a dry-run with
 each.
 

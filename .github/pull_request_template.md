@@ -2,7 +2,7 @@
 
 ## How it was tested
 
-- [ ] `cargo test --workspace`
+- [ ] `cargo fmt`, `cargo test --workspace`, `ruff check`, `ruff format`, `pytest tests` (see CONTRIBUTING.md)
 - [ ] dry-run with both `bin/gsp` and `gsp-cli` (if planning, params or module selection changed)
 - [ ] real run (which pipeline, dataset and GPU):
 
