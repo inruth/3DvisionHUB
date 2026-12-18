@@ -1,11 +1,16 @@
 # Pushing a tag v<version> (the version in app/Cargo.toml) builds the release bundle on Ubuntu
-# 22.04 with app/release.sh and publishes it as a GitHub Release with its .sha256.
+# 22.04 with app/release.sh and publishes it as a GitHub Release with its .sha256. Then only the
+# newest KEEP_RELEASES app releases (vX.Y.Z) are kept; older ones are deleted, their git tags stay.
+# Other releases (sample-*, used by scripts/get-sample.sh) are never touched.
 #   git tag -a v0.4.0 -m "GSP Studio 0.4.0" && git push origin v0.4.0
 name: Release
 
 on:
   push:
     tags: ["v*"]
+
+env:
+  KEEP_RELEASES: 3
 
 jobs:
   build:
@@ -74,3 +79,14 @@ jobs:
           EOF
           gh release create "$GITHUB_REF_NAME" "$f" "$f.sha256" \
             --repo "$GITHUB_REPOSITORY" --title "GSP Studio ${GITHUB_REF_NAME#v}" --notes-file notes.md
+
+      - name: Remove old releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 500 --json tagName --jq '.[].tagName' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr | tail -n +$((KEEP_RELEASES + 1)) \
+            | while read -r t; do
+                echo "deleting release $t (the tag stays)"
+                gh release delete "$t" --repo "$GITHUB_REPOSITORY" --yes
+              done

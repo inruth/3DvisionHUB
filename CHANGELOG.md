@@ -10,6 +10,8 @@ Notable changes per release. Versions follow `app/Cargo.toml`; downloads are on 
   on long ones (was quadratic).
 - `eval.masked_metrics`: images are read on worker threads while the GPU scores, and the colour fit
   runs on the GPU; about 1.7x faster (208 views: 78 s -> 45 s), same scores.
+- Releases: only the 3 newest app releases are kept; publishing a new one deletes older
+  releases (their git tags stay). The sample dataset release is not affected.
 
 ## 0.4.0 (2026-12-16)
 
