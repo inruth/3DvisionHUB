@@ -11,7 +11,8 @@
    a blurred wall image), so drift is removed as it builds up.
 5. Pose graph over the submap corrections (x, y, heading): neighbours tied loosely (the input
    is right locally), every pair of submaps whose walls match tied tightly, robust loss so a
-   wrong match is outvoted. Solved with least squares.
+   wrong match is outvoted. Solved with least squares. Only pairs whose placed walls come close
+   enough to reach `min_score` are matched, so long recordings stay close to linear in time.
 6. Correction per trajectory pose, interpolated in time between submap centres -> corrected
    TUM trajectory in the input frame (height, roll, pitch unchanged).
 
@@ -169,12 +170,23 @@ GW, GH = (np.ceil((HI - LO) / RES).astype(int) + 31) // 32 * 32
 print(f'{len(subs)} submaps of {SUB_S:.0f} s, grid {GW}x{GH} at {RES * 100:.0f} cm')
 
 
-def raster(xy, min_count=3):
-    ij = np.floor((xy - LO) / RES).astype(int)
-    k = (ij[:, 0] >= 0) & (ij[:, 0] < GW) & (ij[:, 1] >= 0) & (ij[:, 1] < GH)
-    img = np.zeros((GH, GW), np.float32)
-    np.add.at(img, (ij[k, 1], ij[k, 0]), 1)
+def raster(xy, min_count=3, x0=0, y0=0, w=None, h=None):
+    """Point count per cell (or 0/1 for >= min_count) of the grid window starting at cell (x0, y0)."""
+    w, h = w or GW, h or GH
+    ij = np.floor((xy - LO) / RES).astype(np.int64) - (x0, y0)
+    k = (ij[:, 0] >= 0) & (ij[:, 0] < w) & (ij[:, 1] >= 0) & (ij[:, 1] < h)
+    img = np.bincount(ij[k, 1] * w + ij[k, 0], minlength=w * h).reshape(h, w).astype(np.float32)
     return img if min_count is None else (img >= min_count).astype(np.float32)
+
+
+def crop(img, x0, y0, w, h, ox=0, oy=0):
+    """Window (x0, y0, w, h) in grid cells of an image whose cell (0, 0) is grid cell (ox, oy); zero outside."""
+    out = np.zeros((h, w), img.dtype)
+    a0, b0 = max(x0 - ox, 0), max(y0 - oy, 0)
+    a1, b1 = min(x0 - ox + w, img.shape[1]), min(y0 - oy + h, img.shape[0])
+    if a1 > a0 and b1 > b0:
+        out[b0 - (y0 - oy):b1 - (y0 - oy), a0 - (x0 - ox):a1 - (x0 - ox)] = img[b0:b1, a0:a1]
+    return out
 
 
 def field(img):
@@ -183,18 +195,24 @@ def field(img):
     return f / max(f.max(), 1e-6)
 
 
-def match(A, xy, guess, rot_win, shift_win, rot_step):
-    """Best T near `guess` placing points xy onto field A: (score, T)."""
-    FA = np.fft.rfft2(A); c = apply(guess, xy.mean(0, keepdims=True))[0]
+def match(A, xy, guess, rot_win, shift_win, rot_step, ox=0, oy=0):
+    """Best T near `guess` placing points xy onto field A (cell (0, 0) = grid cell (ox, oy)): (score, T).
+    Correlates only the window the rotated, shifted submap can reach, not the whole grid."""
+    p = apply(guess, xy); c = p.mean(0)
     S = int(round(shift_win / RES)); best = (-1.0, guess)
+    r = np.sqrt(((p - c) ** 2).sum(1).max()) if len(p) else 0.0     # rotating about c stays inside r
+    x0, y0 = np.floor((c - r - LO) / RES).astype(int) - S - 2
+    w = h = (int(math.ceil(2 * r / RES)) + 2 * S + 6 + 31) // 32 * 32
+    Aw = crop(A, x0, y0, w, h, ox, oy)
+    FA = np.fft.rfft2(Aw)
     for d in np.arange(-rot_win, rot_win + 1e-9, rot_step):
         th = math.radians(d)
         Rd = np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])
-        q = (apply(guess, xy) - c) @ Rd.T + c
-        B = raster(q)
+        q = (p - c) @ Rd.T + c
+        B = raster(q, 3, x0, y0, w, h)
         nB = B.sum()
         if nB < 50: continue
-        corr = np.fft.irfft2(FA * np.conj(np.fft.rfft2(B)), s=A.shape)
+        corr = np.fft.irfft2(FA * np.conj(np.fft.rfft2(B)), s=Aw.shape)
         win = np.roll(np.roll(corr, S, 0), S, 1)[:2 * S + 1, :2 * S + 1]
         iy, ix = np.unravel_index(int(np.argmax(win)), win.shape)
         sc = win[iy, ix] / nB
@@ -224,14 +242,52 @@ print('placement: heading correction ' + ' '.join(f'{math.degrees(x):+.1f}' for 
 
 # ---------------------------------------------------------------- 5. pose graph
 gsp.stage('graph')
-fields = [field(raster(apply(T[i], subs[i]))) for i in range(len(subs))]
-edges = []
+G_ROT, G_SHIFT, G_STEP = 2.0, 0.3, 0.25                            # loop search around the placement
+COARSE = max(1, int(round(1.0 / RES)))                              # 1 m cells for the pair test
+
+
+def local_field(xy, margin=1.0):
+    """Blurred wall image of one placed submap over its own bounding box (+ margin): (img, x0, y0)."""
+    m = int(math.ceil(margin / RES))
+    x0, y0 = np.floor((xy.min(0) - LO) / RES).astype(int) - m
+    x1, y1 = np.floor((xy.max(0) - LO) / RES).astype(int) + m + 1
+    return field(raster(xy, 3, x0, y0, x1 - x0, y1 - y0)), x0, y0
+
+
+placed = [apply(T[i], subs[i]) for i in range(len(subs))]
+fields = [local_field(p) for p in placed]
+# Which 1 m cells hold each submap's walls. Turning a submap by up to G_ROT about its centre and
+# shifting it by up to G_SHIFT moves a point by at most reach; the blur adds a few cells. A wall
+# cell of j can only score if some wall of i lies within that distance, so the share of j's wall
+# cells near i's walls is an upper bound of the match score: pairs below min_score are skipped.
+cells, reach = [], []
+for p in placed:
+    occ = raster(p) > 0
+    yy, xx = np.nonzero(occ)
+    cells.append(np.column_stack([xx, yy]))
+    r = np.sqrt(((p - p.mean(0)) ** 2).sum(1).max()) if len(p) else 0.0
+    reach.append(r * math.radians(G_ROT) + G_SHIFT + 6 * RES)
+CW, CH = GW // COARSE + 1, GH // COARSE + 1
+edges, tried = [], 0
 for i in range(len(subs)):
+    free = np.ones((CH, CW), np.uint8)
+    ci = cells[i] // COARSE
+    free[ci[:, 1], ci[:, 0]] = 0
+    dist = cv2.distanceTransform(free, cv2.DIST_C, 3)                # 1 m cells to i's nearest wall
     for j in range(i + 2, len(subs)):
-        sc, Tj = match(fields[i], subs[j], T[j], 2.0, 0.3, 0.25)
+        if not len(cells[j]) or not len(ci):
+            continue
+        cj = cells[j] // COARSE
+        bound = (dist[cj[:, 1], cj[:, 0]] <= math.ceil(reach[j] / (COARSE * RES))).mean()
+        if bound < MIN_SCORE:
+            continue
+        tried += 1
+        A, ox, oy = fields[i]
+        sc, Tj = match(A, subs[j], T[j], G_ROT, G_SHIFT, G_STEP, ox, oy)
         if sc >= MIN_SCORE:
             edges.append((i, j, vec(np.linalg.inv(mat(T[i])) @ mat(Tj)), sc))
-print(f'loop edges: {len(edges)} of {len(subs) * (len(subs) - 1) // 2 - (len(subs) - 1)} pairs matched')
+n_pairs = len(subs) * (len(subs) - 1) // 2 - (len(subs) - 1)
+print(f'loop edges: {len(edges)} matched; {tried} of {n_pairs} pairs close enough to try')
 SO, SL = np.array([0.10, 0.10, math.radians(1.5)]), np.array([0.05, 0.05, math.radians(0.3)])
 
 
